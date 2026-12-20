@@ -16,8 +16,12 @@ export interface Player {
   ready(): boolean;
   time(): number;
   paused(): boolean;
-  /** True while the person is dragging the time bar (or a jump is still loading). */
+  /** True while a jump is still loading. */
   seeking(): boolean;
+  /** Playing, but stalled waiting for data. */
+  buffering(): boolean;
+  /** How long this device takes from "play" to moving pictures, in seconds (learned). */
+  readonly startDelay: number;
   /** Resolves false when the browser blocked playback until the person taps. */
   play(): Promise<boolean>;
   pause(): void;
@@ -79,9 +83,17 @@ export class FilePlayer implements Player {
   seeking() {
     return this.video.seeking;
   }
+  buffering() {
+    return !this.video.paused && this.video.readyState < 3;
+  }
+  startDelay = 0.08;
   async play() {
+    const started = performance.now();
     try {
       await this.video.play();
+      // Learn this phone's start-up time, so a shared start can begin a touch earlier.
+      const delay = Math.min(0.5, (performance.now() - started) / 1000);
+      this.startDelay = this.startDelay * 0.6 + delay * 0.4;
       return true;
     } catch {
       return false;
@@ -261,6 +273,10 @@ export class YouTubePlayer implements Player {
   seeking() {
     return false;
   }
+  buffering() {
+    return this.player?.getPlayerState() === BUFFERING;
+  }
+  readonly startDelay = 0.25;
   async play() {
     this.player?.playVideo();
     return true;

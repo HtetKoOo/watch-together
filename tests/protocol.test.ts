@@ -31,12 +31,18 @@ test("a start in the future is a countdown, and the movie waits for it", () => {
 
 test("small drift adjusts speed, big drift jumps, YouTube only jumps", () => {
   assert.deepEqual(syncCorrection(10.1, 10, true), { kind: "none" });
-  assert.deepEqual(syncCorrection(10.2, 10, true), { kind: "rate", rate: 0.95 });
-  assert.deepEqual(syncCorrection(9.8, 10, true), { kind: "rate", rate: 1.05 });
-  assert.deepEqual(syncCorrection(10.8, 10, true), { kind: "rate", rate: 0.9 });
+  assert.deepEqual(syncCorrection(10.2, 10, true), { kind: "rate", rate: 0.96 });
+  assert.deepEqual(syncCorrection(9.8, 10, true), { kind: "rate", rate: 1.04 });
+  assert.deepEqual(syncCorrection(10.8, 10, true), { kind: "rate", rate: 0.92 });
   assert.deepEqual(syncCorrection(12, 10, true), { kind: "seek", to: 10 });
   assert.deepEqual(syncCorrection(10.8, 10, false), { kind: "none" });
   assert.deepEqual(syncCorrection(12, 10, false), { kind: "seek", to: 10 });
+});
+
+test("a speed correction keeps going until the drift is really gone", () => {
+  assert.deepEqual(syncCorrection(10.06, 10, true, false), { kind: "none" });
+  assert.deepEqual(syncCorrection(10.06, 10, true, true), { kind: "rate", rate: 0.96 });
+  assert.deepEqual(syncCorrection(10.02, 10, true, true), { kind: "none" });
 });
 
 test("socket messages are validated", () => {

@@ -11,6 +11,8 @@ export const ROOM_CAPACITY = 8;
 export const COUNTDOWN_MS = 3_500;
 /** Pressing play after a pause starts everyone after a short 2-1. */
 export const RESUME_MS = 2_000;
+/** A jump while playing: everyone lands, loads the new spot, then continues together. */
+export const SEEK_RESUME_MS = 1_200;
 /** Rooms from Our Little Universe: for two people only. */
 export const DUO_PREFIX = "duo_";
 export const isDuoRoom = (room: string) => room.startsWith(DUO_PREFIX);
@@ -205,13 +207,17 @@ export type Correction = { kind: "none" } | { kind: "seek"; to: number } | { kin
 /**
  * Small drift is fixed by playing a little faster or slower, which nobody notices.
  * Big drift is fixed by jumping. YouTube cannot change speed smoothly, so it only jumps.
+ *
+ * `correcting` adds hysteresis: a correction starts above 0.12 s but keeps going until
+ * the drift is under 0.04 s, so the speed doesn't flip back and forth (which can click).
  */
-export function syncCorrection(actual: number, expected: number, canAdjustRate: boolean): Correction {
+export function syncCorrection(actual: number, expected: number, canAdjustRate: boolean, correcting = false): Correction {
   const drift = actual - expected;
   const distance = Math.abs(drift);
   if (distance > (canAdjustRate ? 1 : 1.5)) return { kind: "seek", to: expected };
-  if (canAdjustRate && distance > 0.3) return { kind: "rate", rate: drift > 0 ? 0.9 : 1.1 };
-  if (canAdjustRate && distance > 0.15) return { kind: "rate", rate: drift > 0 ? 0.95 : 1.05 };
+  if (!canAdjustRate) return { kind: "none" };
+  if (distance > 0.35) return { kind: "rate", rate: drift > 0 ? 0.92 : 1.08 };
+  if (distance > (correcting ? 0.04 : 0.12)) return { kind: "rate", rate: drift > 0 ? 0.96 : 1.04 };
   return { kind: "none" };
 }
 

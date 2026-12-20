@@ -6,6 +6,7 @@ import {
   ROOM_ID,
   ROOM_TTL_MS,
   RESUME_MS,
+  SEEK_RESUME_MS,
   isDuoRoom,
   emptyPlayback,
   expectedPosition,
@@ -131,8 +132,9 @@ export class Room extends DurableObject<Env> {
           rev: state.rev + 1,
           playing: message.action === "play" ? true : message.action === "pause" ? false : state.playing,
           position: message.position,
-          // Resuming waits a moment, so every phone starts at the same instant.
-          at: message.action === "play" ? now + RESUME_MS : now,
+          // Resuming waits a moment, so every phone starts at the same instant. A jump while
+          // playing does the same, more briefly, so both phones load the new spot first.
+          at: message.action === "play" ? now + RESUME_MS : message.action === "seek" && state.playing ? now + SEEK_RESUME_MS : now,
           // Rewinding to the very start while paused means "watch again": start with Ready.
           started: message.action === "play" || (Boolean(state.started) && !(message.action === "seek" && !state.playing && message.position < 0.5)),
           by: me.name, byCid: me.cid,

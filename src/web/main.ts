@@ -13,6 +13,7 @@ import {
   isDuoRoom,
   isFresh,
   RESUME_MS,
+  SEEK_RESUME_MS,
   parseYouTubeId,
   syncCorrection,
   type ChatMessage,
@@ -190,6 +191,10 @@ class WatchRoom {
   private mediaDuration: number | null = null;
   private endSent = false;
   private wasCounting = false;
+  /** No drift fixes until this time (ms): a jump or start is still settling. */
+  private settleUntil = 0;
+  private correcting = false;
+  private rateChangedAt = 0;
   private dragging = false;
   private idleTimer: number | undefined;
   private readonly isDuo: boolean;
@@ -241,7 +246,7 @@ class WatchRoom {
         this.render();
       },
     });
-    window.setInterval(() => this.tick(), 400);
+    window.setInterval(() => this.tick(), 250);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") void this.updateWakeLock(true);
     });
@@ -456,7 +461,7 @@ class WatchRoom {
       ...this.playback,
       playing: action === "play" ? true : action === "pause" ? false : this.playback.playing,
       position,
-      at: action === "play" ? now + RESUME_MS : now,
+      at: action === "play" ? now + RESUME_MS : action === "seek" && this.playback.playing ? now + SEEK_RESUME_MS : now,
       by: this.name,
       byCid: this.cid,
       reason: null,
@@ -599,17 +604,24 @@ class WatchRoom {
     this.updateTimeline();
 
     if (!player || !player.ready() || player.seeking()) return;
-    const move = (action: () => void) => {
-      this.quietUntil = performance.now() + 700;
+    const clock = performance.now();
+    const move = (action: () => void, settleMs = 0) => {
+      this.quietUntil = clock + 700;
+      if (settleMs) this.settleUntil = clock + settleMs;
       action();
     };
     player.allowDirectTouch(this.needsTap && player.kind === "youtube");
 
     if (remaining > 0) {
+      // Behind the countdown, line up precisely, so the start itself needs no correction.
+      // Starting takes this phone a moment, so line up a touch ahead to land on time.
       if (!player.paused()) move(() => player.pause());
-      if (Math.abs(player.time() - state.position) > 0.5) move(() => player.seek(state.position));
+      const target = state.position + player.startDelay;
+      if (Math.abs(player.time() - target) > 0.06) move(() => player.seek(target));
+      player.setRate(1);
+      this.correcting = false;
       window.clearTimeout(this.countdownTimer);
-      this.countdownTimer = window.setTimeout(() => this.tick(), remaining + 10);
+      this.countdownTimer = window.setTimeout(() => this.tick(), remaining + 5);
       return;
     }
 
@@ -628,16 +640,16 @@ class WatchRoom {
       if (player.paused()) {
         if (this.needsTap) return;
         move(() => {
-          if (!this.wantedPlayAt) this.wantedPlayAt = performance.now();
+          if (!this.wantedPlayAt) this.wantedPlayAt = clock;
           void player.play().then((started) => {
             if (!started) {
               this.needsTap = true;
               this.render();
             }
           });
-        });
+        }, 900);
         // YouTube can't report a blocked start, so notice when it never begins.
-        if (player.kind === "youtube" && performance.now() - this.wantedPlayAt > 2500) {
+        if (player.kind === "youtube" && clock - this.wantedPlayAt > 2500) {
           this.needsTap = true;
           this.render();
         }
@@ -648,15 +660,31 @@ class WatchRoom {
         this.needsTap = false;
         this.render();
       }
-      const fix = syncCorrection(player.time(), expected, player.canAdjustRate);
-      if (fix.kind === "seek") move(() => player.seek(fix.to));
-      player.setRate(fix.kind === "rate" ? fix.rate : 1);
+      // While loading or just after a jump, the clock is unreliable: wait rather than chase it.
+      if (player.buffering() || clock < this.settleUntil) return;
+      const fix = syncCorrection(player.time(), expected, player.canAdjustRate, this.correcting);
+      if (fix.kind === "seek") {
+        this.correcting = false;
+        player.setRate(1);
+        move(() => player.seek(fix.to + player.startDelay / 2), 1500);
+        return;
+      }
+      this.correcting = fix.kind === "rate";
+      const rate = fix.kind === "rate" ? fix.rate : 1;
+      // Change speed at most twice a second; frequent changes can click on some phones.
+      if (rate === 1 || clock - this.rateChangedAt > 500) {
+        if (player.kind === "file") this.rateChangedAt = clock;
+        player.setRate(rate);
+      }
     } else {
       this.wantedPlayAt = 0;
       this.endSent = false;
+      this.correcting = false;
       player.setRate(1);
       if (!player.paused()) move(() => player.pause());
-      if (Math.abs(player.time() - state.position) > 0.5) move(() => player.seek(state.position));
+      // A pause lands a fraction apart on each phone. Leave small gaps alone (a jump
+      // there is the visible "skip"); the next start lines everyone up behind the countdown.
+      if (Math.abs(player.time() - state.position) > 1) move(() => player.seek(state.position));
     }
   }
 
