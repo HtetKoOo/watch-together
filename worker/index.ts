@@ -5,6 +5,8 @@ import {
   ROOM_CAPACITY,
   ROOM_ID,
   ROOM_TTL_MS,
+  RESUME_MS,
+  isDuoRoom,
   emptyPlayback,
   expectedPosition,
   parseClientMessage,
@@ -29,7 +31,7 @@ export interface Env {
 
 const STUN: IceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
 
-type Guest = { joined: false; bucket?: Bucket };
+type Guest = { joined: false; capacity: number; bucket?: Bucket };
 type Joined = {
   joined: true;
   cid: string;
@@ -38,6 +40,7 @@ type Joined = {
   duration: number | null;
   voice: boolean;
   muted: boolean;
+  capacity: number;
   bucket?: Bucket;
   chatBucket?: Bucket;
   signalBucket?: Bucket;
@@ -58,7 +61,9 @@ export default {
     const origin = request.headers.get("Origin") ?? "";
     const allowed = [url.origin, ...(env.EXTRA_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean)];
     if (!allowed.includes(origin)) return json(403, { error: "origin" });
-    return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(request);
+    const forwarded = new Request(request);
+    forwarded.headers.set("X-Room-Capacity", String(isDuoRoom(match[1]) ? 2 : ROOM_CAPACITY));
+    return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(forwarded);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -69,10 +74,11 @@ export default {
 export class Room extends DurableObject<Env> {
   private iceCache: { servers: IceServer[]; until: number } | null = null;
 
-  async fetch(_request: Request) {
+  async fetch(request: Request) {
+    const capacity = Math.min(ROOM_CAPACITY, Math.max(2, Number(request.headers.get("X-Room-Capacity")) || ROOM_CAPACITY));
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ joined: false } satisfies Attachment);
+    pair[1].serializeAttachment({ joined: false, capacity } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -97,11 +103,11 @@ export class Room extends DurableObject<Env> {
     if (!attachment.joined) {
       if (message.type !== "join") return this.send(ws, { type: "error", code: "join-first" });
       const others = this.members().filter((member) => member.cid !== message.cid);
-      if (others.length >= ROOM_CAPACITY) {
+      if (others.length >= attachment.capacity) {
         this.send(ws, { type: "error", code: "full" });
         return ws.close(4003, "room full");
       }
-      ws.serializeAttachment({ joined: true, cid: message.cid, name: message.name, ready: false, duration: null, voice: false, muted: false, bucket: attachment.bucket } satisfies Joined);
+      ws.serializeAttachment({ joined: true, cid: message.cid, name: message.name, ready: false, duration: null, voice: false, muted: false, capacity: attachment.capacity, bucket: attachment.bucket } satisfies Joined);
       // Keep the room for 30 days after its last visit, then clean it up.
       await this.ctx.storage.setAlarm(now + ROOM_TTL_MS);
       const [state, chat] = await Promise.all([this.state(), this.chat()]);
@@ -118,13 +124,19 @@ export class Room extends DurableObject<Env> {
       case "control": {
         const state = await this.state();
         if (state.mode === "none") return;
+        // Watching is for two: nobody plays alone in a room.
+        if (message.action === "play" && this.members().length < 2) return this.send(ws, { type: "error", code: "need-partner" });
         const next: Playback = {
           ...state,
           rev: state.rev + 1,
           playing: message.action === "play" ? true : message.action === "pause" ? false : state.playing,
           position: message.position,
-          at: now,
+          // Resuming waits a moment, so every phone starts at the same instant.
+          at: message.action === "play" ? now + RESUME_MS : now,
+          // Rewinding to the very start while paused means "watch again": start with Ready.
+          started: message.action === "play" || (Boolean(state.started) && !(message.action === "seek" && !state.playing && message.position < 0.5)),
           by: me.name, byCid: me.cid,
+          reason: null,
         };
         await this.saveState(next);
         return this.broadcast({ type: "state", state: next });
@@ -133,8 +145,8 @@ export class Room extends DurableObject<Env> {
         const state = await this.state();
         const next: Playback =
           message.mode === "youtube"
-            ? { ...emptyPlayback, rev: state.rev + 1, mode: "youtube", youtubeId: message.youtubeId, at: now, by: me.name, byCid: me.cid }
-            : { ...emptyPlayback, rev: state.rev + 1, mode: "file", title: message.title, duration: message.duration, at: now, by: me.name, byCid: me.cid };
+            ? { ...emptyPlayback, rev: state.rev + 1, mode: "youtube", youtubeId: message.youtubeId, at: now, by: me.name, byCid: me.cid, reason: null }
+            : { ...emptyPlayback, rev: state.rev + 1, mode: "file", title: message.title, duration: message.duration, at: now, by: me.name, byCid: me.cid, reason: null };
         // A new movie: nobody is ready yet, and only the picker's file length is known.
         const pickerDuration = message.mode === "file" ? message.duration : null;
         for (const socket of this.joined()) {
@@ -152,7 +164,7 @@ export class Room extends DurableObject<Env> {
         const state = await this.state();
         if (members.length >= 2 && members.every((member) => member.ready) && !state.playing && state.mode !== "none") {
           // Everyone is ready: start together after a short 3-2-1.
-          const next: Playback = { ...state, rev: state.rev + 1, playing: true, at: now + COUNTDOWN_MS, by: me.name, byCid: me.cid };
+          const next: Playback = { ...state, rev: state.rev + 1, playing: true, at: now + COUNTDOWN_MS, by: me.name, byCid: me.cid, reason: null, started: true };
           for (const socket of this.joined()) this.patch(socket.ws, { ready: false });
           await this.saveState(next);
           this.broadcast({ type: "state", state: next });
@@ -212,16 +224,17 @@ export class Room extends DurableObject<Env> {
     } catch {
       // Already closed.
     }
-    if (this.joined(ws).length === 0) {
-      // Nobody is watching: freeze the movie where it is, so it does not run on alone.
-      const state = await this.state();
-      if (state.playing) {
-        const now = Date.now();
-        await this.saveState({ ...state, rev: state.rev + 1, playing: false, position: expectedPosition(state, now), at: now, by: null, byCid: null });
-      }
-      return;
+    const remaining = this.members(ws);
+    // Fewer than two people left: pause where we are, so nobody watches on alone
+    // and the one who left can come back to the same moment.
+    const state = await this.state();
+    if (state.playing && remaining.length < 2) {
+      const now = Date.now();
+      const paused: Playback = { ...state, rev: state.rev + 1, playing: false, position: expectedPosition(state, now), at: now, by: null, byCid: null, reason: "left" };
+      await this.saveState(paused);
+      this.broadcast({ type: "state", state: paused }, ws);
     }
-    this.broadcast({ type: "members", members: this.members(ws) }, ws);
+    if (remaining.length) this.broadcast({ type: "members", members: remaining }, ws);
   }
 
   private joined(exclude?: WebSocket) {

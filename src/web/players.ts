@@ -1,8 +1,10 @@
 export type PlayerEvents = {
-  /** The person pressed play or pause, or moved the time, on the player itself. */
+  /**
+   * The player started or stopped on its own: from headphone buttons, the lock screen,
+   * or a tap inside the YouTube frame. The app's own controls never come through here.
+   */
   onPlay(): void;
   onPause(): void;
-  onSeek(): void;
   onReady(duration: number | null): void;
   onError(message: string): void;
 };
@@ -23,8 +25,10 @@ export interface Player {
   setRate(rate: number): void;
   /** Turn the movie down while someone talks on the voice call, then back up. */
   duck(on: boolean): void;
-  /** Call from a tap, so later automatic play is allowed (iPhone). */
+  /** Call from a tap, so later automatic play is allowed (Safari and iPhone). */
   unlock(): Promise<void>;
+  /** YouTube on iPhone only starts from a tap inside its own frame. */
+  allowDirectTouch(allow: boolean): void;
   destroy(): void;
 }
 
@@ -47,7 +51,9 @@ export class FilePlayer implements Player {
     const video = document.createElement("video");
     video.className = "screen-video";
     video.playsInline = true;
-    video.controls = true;
+    // The app draws its own controls, so every play, pause and jump goes through the room.
+    video.controls = false;
+    video.disablePictureInPicture = true;
     video.preload = "auto";
     video.setAttribute("webkit-playsinline", "");
     video.addEventListener("loadedmetadata", () => events.onReady(Number.isFinite(video.duration) ? video.duration : null));
@@ -55,7 +61,6 @@ export class FilePlayer implements Player {
     video.addEventListener("pause", () => {
       if (!video.ended) events.onPause();
     });
-    video.addEventListener("seeked", () => events.onSeek());
     video.addEventListener("error", () => events.onError(mediaErrors[video.error?.code ?? 0] ?? "This video couldn't be opened."));
     video.src = this.url;
     mount.append(video);
@@ -102,18 +107,25 @@ export class FilePlayer implements Player {
       this.ducked = null;
     }
   }
+  private unlocked = false;
   async unlock() {
-    if (!this.video.paused) return;
-    const muted = this.video.muted;
-    this.video.muted = true;
+    // Safari lets a page play a video later only after a tap has started it once, with sound.
+    // Start it for an instant inside the tap, then stop again.
+    if (this.unlocked || !this.video.paused) return;
+    const volume = this.video.volume;
+    this.video.volume = 0; // iPhone ignores this, but the stop comes within milliseconds
     try {
       await this.video.play();
-      this.video.pause();
+      this.unlocked = true;
     } catch {
       // Still locked; the tap overlay will ask again when it matters.
     } finally {
-      this.video.muted = muted;
+      this.video.pause();
+      this.video.volume = volume;
     }
+  }
+  allowDirectTouch() {
+    // Nothing to do: the file video is only ever moved by the app.
   }
   destroy() {
     this.video.pause();
@@ -200,12 +212,16 @@ export class YouTubePlayer implements Player {
   private isReady = false;
   private destroyed = false;
   private readonly host: HTMLDivElement;
+  private readonly blocker: HTMLDivElement;
 
   constructor(mount: HTMLElement, videoId: string, events: PlayerEvents) {
     this.host = document.createElement("div");
     this.host.className = "screen-youtube";
     const target = document.createElement("div");
-    this.host.append(target);
+    // A clear layer over the frame, so taps reach the app's controls instead of YouTube's.
+    this.blocker = document.createElement("div");
+    this.blocker.className = "screen-blocker";
+    this.host.append(target, this.blocker);
     mount.append(this.host);
     loadYouTubeApi()
       .then((YT) => {
@@ -214,7 +230,7 @@ export class YouTubePlayer implements Player {
           videoId,
           width: "100%",
           height: "100%",
-          playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
+          playerVars: { playsinline: 1, rel: 0, modestbranding: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, origin: location.origin },
           events: {
             onReady: () => {
               this.isReady = true;
@@ -270,7 +286,15 @@ export class YouTubePlayer implements Player {
     }
   }
   async unlock() {
-    // A tap inside the YouTube frame is what unlocks it on iPhone; nothing to do here.
+    // Starting YouTube from inside a tap is the best a page can do; on iPhone the
+    // "tap to join" layer lets the person tap the frame itself if this isn't enough.
+    if (this.isReady && this.paused()) {
+      this.player?.playVideo();
+      this.player?.pauseVideo();
+    }
+  }
+  allowDirectTouch(allow: boolean) {
+    this.blocker.hidden = allow;
   }
   destroy() {
     this.destroyed = true;

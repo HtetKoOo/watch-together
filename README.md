@@ -17,6 +17,28 @@ you can chat and send little reactions while you watch.
 - **Free to run:** one Cloudflare Worker serves the page as static files, plus
   one Durable Object per room.
 
+## How watching works
+
+- **Starting:** both people tap ▶ / **I'm ready**. When everyone is ready, a
+  3-2-1 starts the movie on every phone at the same moment.
+- **Pause:** anyone can pause, and it pauses for everyone at once.
+- **Play again:** anyone can press ▶. Everyone gets a short 2-1, then it
+  continues together.
+- **Jumping:** the time bar and the ±10 s buttons move everyone.
+- **Watching is for two:** nobody can play alone. If someone leaves or loses
+  the connection, the movie pauses where it is.
+- **The end:** "The end ♡" offers *Watch again* (back to Ready) or *Pick
+  another movie*. If you come back to a room later, you can continue the
+  last movie where you stopped, or pick something new.
+- The app draws its own controls in place of the video's built-in ones, so
+  every action goes through the room. It also asks Safari for permission to
+  play when you tap, so a start from the other phone isn't blocked later.
+
+**Private rooms for two:** a room link that starts with `duo_` (Our Little
+Universe makes these) holds two people at most and has no Invite button. A
+third person sees that the room is full. The same person on two devices
+counts as two. Rooms made with *Create a room* hold up to 8 people.
+
 ## How it works
 
 ```text

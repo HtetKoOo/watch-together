@@ -10,6 +10,9 @@ import {
   emptyPlayback,
   expectedPosition,
   formatClock,
+  isDuoRoom,
+  isFresh,
+  RESUME_MS,
   parseYouTubeId,
   syncCorrection,
   type ChatMessage,
@@ -184,7 +187,15 @@ class WatchRoom {
 
   /** Ignore the player's own events for a moment after the app moves it. */
   private quietUntil = 0;
-  private lastYouTube = { time: 0, at: 0 };
+  private mediaDuration: number | null = null;
+  private endSent = false;
+  private wasCounting = false;
+  private dragging = false;
+  private idleTimer: number | undefined;
+  private readonly isDuo: boolean;
+  private readonly playButton = h("button", { class: "ctl ctl-main", type: "button", "aria-label": "Play" }, "▶");
+  private readonly seekBar = h("input", { type: "range", min: "0", max: "1", step: "1", value: "0", class: "seek", "aria-label": "Movie time" }) as HTMLInputElement;
+  private readonly timeLabel = h("span", { class: "time" }, "0:00 / –:––");
   private countdownTimer: number | undefined;
   private wakeLock: { release(): Promise<void> } | null = null;
 
@@ -211,6 +222,7 @@ class WatchRoom {
     private readonly name: string,
   ) {
     document.title = "Watch Together ♡";
+    this.isDuo = isDuoRoom(room);
     this.voice = new VoiceCall({
       me: cid,
       send: (message) => this.connection.send(message),
@@ -270,6 +282,37 @@ class WatchRoom {
       if (!document.fullscreenElement && document.body.classList.contains("theatre")) setTheatre(false);
     });
 
+    // Our own controls: every play, pause and jump goes through the room.
+    this.playButton.addEventListener("click", () => this.primaryAction());
+    this.seekBar.addEventListener("input", () => {
+      this.dragging = true;
+      this.timeLabel.textContent = `${formatClock(Number(this.seekBar.value))} / ${formatClock(this.duration())}`;
+      this.seekBar.style.setProperty("--progress", `${(Number(this.seekBar.value) / Math.max(1, Number(this.seekBar.max))) * 100}%`);
+    });
+    this.seekBar.addEventListener("change", () => {
+      this.dragging = false;
+      this.sendControl("seek", Number(this.seekBar.value));
+    });
+    const controls = h(
+      "div",
+      { class: "controls" },
+      this.playButton,
+      h("button", { class: "ctl", type: "button", "aria-label": "Back 10 seconds", onclick: () => this.seekBy(-10) }, "↺10"),
+      this.seekBar,
+      h("button", { class: "ctl", type: "button", "aria-label": "Forward 10 seconds", onclick: () => this.seekBy(10) }, "10↻"),
+      this.timeLabel,
+    );
+    // In big-screen mode the controls fade while playing; any touch brings them back.
+    const wake = () => {
+      this.stage.classList.remove("idle");
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = window.setTimeout(() => {
+        if (this.playback.playing) this.stage.classList.add("idle");
+      }, 3000);
+    };
+    this.stage.addEventListener("pointerdown", wake);
+    this.stage.addEventListener("pointermove", wake);
+
     this.tapOverlay.addEventListener("click", async () => {
       this.needsTap = false;
       this.quietUntil = performance.now() + 800;
@@ -292,6 +335,7 @@ class WatchRoom {
       this.toast,
       this.tapOverlay,
       this.theatreChat,
+      controls,
       h("button", { class: "theatre-toggle", type: "button", "aria-label": "Big screen", onclick: theatre }, "⛶"),
     );
 
@@ -320,7 +364,9 @@ class WatchRoom {
           { class: "topbar" },
           h("a", { class: "brand", href: "/" }, "Watch Together ♡"),
           this.statusPill,
-          h("button", { class: "button light small", type: "button", onclick: invite }, "Invite"),
+          this.isDuo
+            ? h("span", { class: "private-pill" }, "Just us two ♡")
+            : h("button", { class: "button light small", type: "button", onclick: invite }, "Invite"),
         ),
         this.people,
         this.stage,
@@ -373,6 +419,7 @@ class WatchRoom {
         break;
       case "error":
         if (message.code === "slow-down") this.showToast("Slow down a little ♡");
+        if (message.code === "need-partner") this.showToast("Watching is for two ♡ Wait for your person to join.");
         break;
     }
     this.render();
@@ -389,10 +436,12 @@ class WatchRoom {
       if (next.mode !== "file" || (next.byCid !== this.cid && previous.mode === "file")) this.localFile = null;
       this.picking = next.mode === "none";
     }
-    if (announce && next.byCid && next.byCid !== this.cid) {
+    if (announce && next.reason === "left" && previous.playing && !next.playing) {
+      this.showToast("⏸ Paused — your person left. Press ▶ together when you're both back.");
+    } else if (announce && next.byCid && next.byCid !== this.cid) {
       const who = next.by ?? "Someone";
       if (newSource) this.showToast(next.mode === "youtube" ? `${who} picked a YouTube video` : `${who} picked “${next.title}”`);
-      else if (next.playing && !previous.playing) this.showToast(next.at > this.connection.serverNow() ? "Starting together…" : `▶ ${who} pressed play`);
+      else if (next.playing && !previous.playing) this.showToast(`▶ ${who} pressed play`);
       else if (!next.playing && previous.playing) this.showToast(`⏸ ${who} paused at ${formatClock(next.position)}`);
       else if (Math.abs(next.position - expectedPosition(previous, this.connection.serverNow())) > 2) this.showToast(`⏩ ${who} jumped to ${formatClock(next.position)}`);
     }
@@ -402,13 +451,16 @@ class WatchRoom {
 
   private sendControl(action: "play" | "pause" | "seek", position: number) {
     // Move our own copy at once; the room confirms a moment later.
+    const now = this.connection.serverNow();
     this.playback = {
       ...this.playback,
       playing: action === "play" ? true : action === "pause" ? false : this.playback.playing,
       position,
-      at: this.connection.serverNow(),
+      at: action === "play" ? now + RESUME_MS : now,
       by: this.name,
       byCid: this.cid,
+      reason: null,
+      started: action === "play" || (this.playback.started && !(action === "seek" && !this.playback.playing && position < 0.5)),
     };
     if (!this.connection.send({ type: "control", action, position })) this.showToast("Reconnecting… your partner will catch up.");
     this.render();
@@ -424,6 +476,7 @@ class WatchRoom {
     const quiet = () => performance.now() < this.quietUntil;
     return {
       onReady: (duration) => {
+        this.mediaDuration = duration;
         if (this.player?.kind === "file") {
           this.localDuration = duration;
           const file = this.localFile;
@@ -437,23 +490,16 @@ class WatchRoom {
         this.tick();
         this.render();
       },
+      // Only starts and stops the app didn't make come here (headphones, lock screen,
+      // a tap inside YouTube). Treat them like pressing the app's own buttons.
       onPlay: () => {
-        if (quiet() || !this.player) return;
-        const now = this.connection.serverNow();
-        if (countdownRemaining(this.playback, now) > 0 || this.playback.playing) return;
-        this.sendControl("play", this.player.time());
+        if (quiet() || !this.player || this.playback.playing) return;
+        this.primaryAction(false);
       },
       onPause: () => {
         if (quiet() || !this.player || !this.playback.playing) return;
-        const expected = expectedPosition(this.playback, this.connection.serverNow());
-        if (this.playback.duration && expected >= this.playback.duration - 1) return;
-        if (countdownRemaining(this.playback, this.connection.serverNow()) > 0) return;
+        if (this.ended()) return;
         this.sendControl("pause", this.player.time());
-      },
-      onSeek: () => {
-        if (quiet() || !this.player) return;
-        const expected = expectedPosition(this.playback, this.connection.serverNow());
-        if (Math.abs(this.player.time() - expected) > 1.5) this.sendControl("seek", this.player.time());
       },
       onError: (message) => {
         this.playerError = message;
@@ -474,10 +520,68 @@ class WatchRoom {
     this.player = null;
     this.playerKey = key;
     this.needsTap = false;
-    this.lastYouTube = { time: 0, at: 0 };
+    this.mediaDuration = null;
     if (!key) return;
     if (key.startsWith("yt:")) this.player = new YouTubePlayer(this.screen, state.youtubeId!, this.playerEvents());
     else this.player = new FilePlayer(this.screen, file!, this.playerEvents());
+  }
+
+  private others() {
+    return this.members.filter((member) => member.cid !== this.cid);
+  }
+
+  private duration() {
+    return this.playback.duration ?? this.mediaDuration;
+  }
+
+  /** The room reached the end of the movie and stopped there. */
+  private ended() {
+    const duration = this.duration();
+    if (!duration) return false;
+    return expectedPosition(this.playback, this.connection.serverNow()) >= duration - 1;
+  }
+
+  /**
+   * The one big button. Before the movie starts it means "I'm ready"; once started it
+   * plays or pauses for everyone; at the end it rewinds. Nobody can play alone.
+   */
+  private primaryAction(fromTap = true) {
+    const player = this.player;
+    const state = this.playback;
+    if (!player || state.mode === "none") return;
+    const now = this.connection.serverNow();
+    if (state.playing) {
+      if (countdownRemaining(state, now) > 0) this.sendControl("pause", state.position);
+      else this.sendControl("pause", player.time());
+      return;
+    }
+    if (fromTap) void this.unlockFromTap();
+    if (this.others().length === 0) {
+      this.showToast("Watching is for two ♡ Wait for your person to join.");
+      return;
+    }
+    if (this.ended()) {
+      this.sendControl("seek", 0);
+      return;
+    }
+    if (isFresh(state)) {
+      const me = this.members.find((member) => member.cid === this.cid);
+      this.connection.send({ type: "ready", ready: !me?.ready, duration: player.kind === "file" ? this.localDuration : null });
+      return;
+    }
+    this.sendControl("play", player.time());
+  }
+
+  private async unlockFromTap() {
+    this.quietUntil = performance.now() + 1500;
+    await this.player?.unlock();
+    this.quietUntil = performance.now() + 700;
+  }
+
+  private seekBy(delta: number) {
+    const duration = this.duration();
+    const now = expectedPosition(this.playback, this.connection.serverNow());
+    this.sendControl("seek", Math.max(0, duration ? Math.min(duration - 1, now + delta) : now + delta));
   }
 
   /** Runs a few times a second: nudges our copy to where the room says it should be. */
@@ -486,16 +590,20 @@ class WatchRoom {
     const state = this.playback;
     const now = this.connection.serverNow();
     const remaining = countdownRemaining(state, now);
-    this.countdown.textContent = remaining > 0 ? String(Math.ceil(remaining / 1000)) : "";
+    this.countdown.replaceChildren(...(remaining > 0 ? [h("b", {}, String(Math.ceil(remaining / 1000))), h("small", {}, "starting together ♡")] : []));
     this.countdown.classList.toggle("on", remaining > 0);
+    // Refresh the words under the video when a countdown finishes.
+    if (this.wasCounting && remaining === 0) window.setTimeout(() => this.render());
+    this.wasCounting = remaining > 0;
     void this.updateWakeLock(state.playing);
+    this.updateTimeline();
 
-    // Let a jump finish first; its "seeked" event decides whether it was the person's own.
     if (!player || !player.ready() || player.seeking()) return;
     const move = (action: () => void) => {
       this.quietUntil = performance.now() + 700;
       action();
     };
+    player.allowDirectTouch(this.needsTap && player.kind === "youtube");
 
     if (remaining > 0) {
       if (!player.paused()) move(() => player.pause());
@@ -506,8 +614,17 @@ class WatchRoom {
     }
 
     const expected = expectedPosition(state, now);
+    const duration = this.duration();
     if (state.playing) {
-      if (state.duration && expected >= state.duration - 0.25) return;
+      if (duration && expected >= duration - 0.3) {
+        // The end: whoever notices first stops the room there.
+        if (!this.endSent) {
+          this.endSent = true;
+          this.sendControl("pause", duration);
+        }
+        return;
+      }
+      this.endSent = false;
       if (player.paused()) {
         if (this.needsTap) return;
         move(() => {
@@ -531,38 +648,28 @@ class WatchRoom {
         this.needsTap = false;
         this.render();
       }
-      if (player.kind === "youtube") this.detectYouTubeJump(player, expected);
       const fix = syncCorrection(player.time(), expected, player.canAdjustRate);
       if (fix.kind === "seek") move(() => player.seek(fix.to));
       player.setRate(fix.kind === "rate" ? fix.rate : 1);
     } else {
       this.wantedPlayAt = 0;
+      this.endSent = false;
       player.setRate(1);
       if (!player.paused()) move(() => player.pause());
-      if (Math.abs(player.time() - state.position) > 0.5) {
-        // On YouTube, a paused person dragging the time bar is a seek of their own.
-        if (player.kind === "youtube" && performance.now() > this.quietUntil && this.lastYouTube.at) {
-          if (Math.abs(player.time() - this.lastYouTube.time) > 1.5) {
-            this.sendControl("seek", player.time());
-            this.lastYouTube = { time: player.time(), at: performance.now() };
-            return;
-          }
-        }
-        move(() => player.seek(state.position));
-      }
-      this.lastYouTube = { time: player.time(), at: performance.now() };
+      if (Math.abs(player.time() - state.position) > 0.5) move(() => player.seek(state.position));
     }
   }
 
-  /** YouTube doesn't fire a seek event, so a sudden jump in its clock means the person moved it. */
-  private detectYouTubeJump(player: Player, expected: number) {
-    const time = player.time();
-    const at = performance.now();
-    const previous = this.lastYouTube;
-    this.lastYouTube = { time, at };
-    if (!previous.at || at < this.quietUntil) return;
-    const jumped = Math.abs(time - (previous.time + (at - previous.at) / 1000)) > 2.5;
-    if (jumped && Math.abs(time - expected) > 2.5) this.sendControl("seek", time);
+  private updateTimeline() {
+    const duration = this.duration();
+    const position = this.player?.ready() ? expectedPosition(this.playback, this.connection.serverNow()) : this.playback.position;
+    this.seekBar.max = String(Math.max(1, Math.floor(duration ?? 1)));
+    this.seekBar.disabled = !this.player || !duration;
+    if (!this.dragging) {
+      this.seekBar.value = String(Math.floor(position));
+      this.timeLabel.textContent = `${formatClock(position)} / ${formatClock(duration)}`;
+    }
+    this.seekBar.style.setProperty("--progress", `${duration ? Math.min(100, (Number(this.seekBar.value) / duration) * 100) : 0}%`);
   }
 
   private async updateWakeLock(want: boolean) {
@@ -609,10 +716,11 @@ class WatchRoom {
           member.ready ? " ✓ ready" : "",
         ),
       ),
-      others.length === 0 ? h("span", { class: "chip waiting" }, "Waiting for your person… tap Invite") : null,
+      others.length === 0 ? h("span", { class: "chip waiting" }, this.isDuo ? "Waiting for your person…" : "Waiting for your person… tap Invite") : null,
     ));
 
-    this.tapOverlay.hidden = !this.needsTap;
+    // YouTube needs its own frame tapped, so it gets a note instead of this layer.
+    this.tapOverlay.hidden = !this.needsTap || this.player?.kind === "youtube";
     this.renderVoice(others);
     this.renderStageEmpty();
     this.renderWarnings(others);
@@ -675,58 +783,95 @@ class WatchRoom {
     if (this.player) return;
     const state = this.playback;
     let text = "Pick a movie below to start ♡";
-    if (state.mode === "file") text = `${state.by && state.byCid !== this.cid ? state.by : "You"} picked “${state.title}”. Choose your copy of the same file below.`;
-    if (this.status === "full") text = "This room already has 8 people in it.";
+    if (state.mode === "file") text = `Now watching “${state.title}”. Choose your copy of it below.`;
+    if (this.status === "full") {
+      text = this.isDuo
+        ? "This room is just for the two of you, and two people are already in it. (The same person on two devices counts as two.)"
+        : "This room already has 8 people in it.";
+    }
     this.screen.append(h("p", { class: "screen-empty" }, text));
   }
 
   private renderWarnings(others: Member[]) {
     const items: string[] = [];
     if (this.playerError) items.push(this.playerError);
+    if (this.needsTap && this.player?.kind === "youtube") items.push("Tap the video once to join playback (iPhone asks for one tap inside YouTube).");
     if (this.player?.kind === "file") {
       const partnerDuration = others.find((member) => member.duration != null)?.duration ?? (this.playback.byCid !== this.cid ? this.playback.duration : null);
       if (durationsDiffer(this.localDuration, partnerDuration)) {
         items.push(`Your file (${formatClock(this.localDuration)}) and theirs (${formatClock(partnerDuration)}) are different lengths, so it may drift. The same file on both phones works best.`);
       }
     }
-    if (this.status === "reconnecting") items.push("The connection dropped. Reconnecting… your movie keeps playing.");
+    if (this.status === "reconnecting") items.push("The connection dropped. Reconnecting…");
     this.warnings.replaceChildren(...items.map((text) => h("p", {}, text)));
+  }
+
+  /** The big button's look follows the same rules as primaryAction(). */
+  private renderControls(others: Member[]) {
+    const state = this.playback;
+    const player = this.player;
+    const me = this.members.find((member) => member.cid === this.cid);
+    let label = "▶";
+    let name = "Play";
+    let disabled = !player || state.mode === "none";
+    if (state.playing) {
+      label = "⏸";
+      name = "Pause for both of you";
+    } else if (others.length === 0) {
+      disabled = true;
+      name = "Waiting for your person";
+    } else if (this.ended()) {
+      label = "↺";
+      name = "Watch again from the start";
+    } else if (isFresh(state)) {
+      label = me?.ready ? "✓" : "▶";
+      name = me?.ready ? "You're ready. Tap to undo" : "I'm ready";
+    }
+    this.playButton.textContent = label;
+    this.playButton.setAttribute("aria-label", name);
+    this.playButton.title = name;
+    (this.playButton as HTMLButtonElement).disabled = disabled;
   }
 
   private renderReadyBar(others: Member[]) {
     const state = this.playback;
     const me = this.members.find((member) => member.cid === this.cid);
+    this.renderControls(others);
     if (!this.player || state.mode === "none") {
       this.readyBar.replaceChildren();
       return;
     }
     const remaining = countdownRemaining(state, this.connection.serverNow());
     const changeMovie = h("button", { class: "button light small", type: "button", onclick: () => this.openPicker() }, "Change movie");
-    if (state.playing || remaining > 0) {
-      this.readyBar.replaceChildren(h("p", {}, remaining > 0 ? "Starting together…" : "Playing together ♡ Use the video's own buttons to pause or jump."), changeMovie);
+    const big = (text: string, light = false) => h("button", { class: `button${light ? " light" : ""}`, type: "button", onclick: () => this.primaryAction() }, text);
+    const names = others.map((member) => member.name).join(", ");
+
+    if (state.playing) {
+      this.readyBar.replaceChildren(h("p", {}, remaining > 0 ? "Starting together…" : "Watching together ♡"), changeMovie);
       return;
     }
-    const ready = Boolean(me?.ready);
-    const waitingFor = others.filter((member) => !member.ready).map((member) => member.name);
-    const text = others.length === 0
-      ? "Invite your person, then both tap Ready."
-      : ready
-        ? `Waiting for ${waitingFor.join(", ") || "everyone"}…`
+    if (others.length === 0) {
+      const text = this.isDuo ? "Waiting for your person to open Watch together…" : "Waiting for your person… tap Invite to send the link.";
+      this.readyBar.replaceChildren(h("p", {}, text), changeMovie);
+      return;
+    }
+    if (this.ended()) {
+      this.readyBar.replaceChildren(h("p", { class: "the-end" }, "The end ♡"), big("↺ Watch again"), h("button", { class: "button light", type: "button", onclick: () => this.openPicker() }, "Pick another movie"));
+      return;
+    }
+    if (isFresh(state)) {
+      const ready = Boolean(me?.ready);
+      const waitingFor = others.filter((member) => !member.ready).map((member) => member.name);
+      const text = ready
+        ? `Waiting for ${waitingFor.join(", ") || "everyone"} to be ready…`
         : others.every((member) => member.ready)
-          ? `${others.map((member) => member.name).join(", ")} ${others.length === 1 ? "is" : "are"} ready ♡`
-          : "Tap Ready when you're comfy.";
-    const toggle = async () => {
-      // Unlocking plays the video for a moment; that must not count as pressing play.
-      this.quietUntil = performance.now() + 1500;
-      if (!ready) await this.player?.unlock();
-      this.quietUntil = performance.now() + 700;
-      this.connection.send({ type: "ready", ready: !ready, duration: this.player?.kind === "file" ? this.localDuration : null });
-    };
-    this.readyBar.replaceChildren(
-      h("p", {}, text),
-      h("button", { class: `button${ready ? " light" : ""}`, type: "button", onclick: toggle }, ready ? "Not yet" : "I'm ready ♡"),
-      changeMovie,
-    );
+          ? `${names} ${others.length === 1 ? "is" : "are"} ready ♡ Tap when you are.`
+          : "When you're both ready, it starts together after 3-2-1.";
+      this.readyBar.replaceChildren(h("p", {}, text), big(ready ? "Not yet" : "I'm ready ♡", ready), changeMovie);
+      return;
+    }
+    const text = state.reason === "left" ? `Paused at ${formatClock(state.position)} while someone was away.` : `Paused at ${formatClock(state.position)}${state.by ? ` by ${state.byCid === this.cid ? "you" : state.by}` : ""}.`;
+    this.readyBar.replaceChildren(h("p", {}, text), big("▶ Play for both"), changeMovie);
   }
 
   private openPicker() {
@@ -735,9 +880,20 @@ class WatchRoom {
     this.render();
   }
 
+  private pickFile(file: File, asNew: boolean) {
+    this.localFile = file;
+    this.localDuration = null;
+    this.playerError = "";
+    this.picking = false;
+    this.choosingNew = asNew || this.playback.mode !== "file";
+    this.playerKey = "";
+    this.syncPlayer();
+    this.render();
+  }
+
   private renderSource() {
     const state = this.playback;
-    const needFile = state.mode === "file" && !this.localFile;
+    const needFile = state.mode === "file" && !this.localFile && !this.choosingNew;
     const nothingYet = state.mode === "none" && !this.localFile;
     if (!this.picking && !needFile && !nothingYet) {
       this.sourcePanel.hidden = true;
@@ -745,18 +901,14 @@ class WatchRoom {
     }
     this.sourcePanel.hidden = false;
 
-    const fileInput = h("input", { type: "file", accept: "video/*,.mp4,.m4v,.mov,.webm,.mkv", "aria-label": "Movie file" }) as HTMLInputElement;
-    fileInput.addEventListener("change", () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
-      this.localFile = file;
-      this.localDuration = null;
-      this.playerError = "";
-      this.picking = false;
-      this.playerKey = "";
-      this.syncPlayer();
-      this.render();
-    });
+    const fileButton = (label: string, asNew: boolean, light = false) => {
+      const input = h("input", { type: "file", accept: "video/*,.mp4,.m4v,.mov,.webm,.mkv", "aria-label": label }) as HTMLInputElement;
+      input.addEventListener("change", () => {
+        const file = input.files?.[0];
+        if (file) this.pickFile(file, asNew);
+      });
+      return h("label", { class: `button file-button${light ? " light" : ""}` }, label, input);
+    };
 
     const youtubeInput = h("input", { type: "url", placeholder: "https://youtu.be/…", "aria-label": "YouTube link", inputmode: "url" }) as HTMLInputElement;
     const youtubeError = h("p", { class: "form-error", role: "status" });
@@ -783,30 +935,46 @@ class WatchRoom {
       h("button", { class: "button", type: "submit" }, "Watch"),
     );
 
-    const fileHelp = needFile
-      ? `Pick your copy of “${state.title}”${state.duration ? ` (${formatClock(state.duration)})` : ""}.`
-      : "Pick a movie that's saved on this phone. It stays on your phone and is never uploaded.";
-
-    this.sourcePanel.replaceChildren(...present(
-      h("h2", {}, needFile ? "Choose your copy" : "What are we watching?"),
+    const newMovie = [
       h(
         "div",
         { class: "source-option" },
         h("h3", {}, "📁 From this phone"),
-        h("p", {}, fileHelp),
-        h("label", { class: "button file-button" }, "Choose a video file", fileInput),
+        h("p", {}, "A movie saved on this phone. It stays on your phone and is never uploaded."),
+        fileButton("Choose a video file", true, needFile),
         h("p", { class: "fine" }, "MP4 (H.264) plays on every phone. iPhone can't open MKV files."),
       ),
-      needFile
-        ? null
-        : h(
-            "div",
-            { class: "source-option" },
-            h("h3", {}, "▶ YouTube"),
-            h("p", {}, "Nothing to download. YouTube picks a lighter quality on its own when the connection is slow."),
-            youtubeForm,
-            youtubeError,
-          ),
+      h(
+        "div",
+        { class: "source-option" },
+        h("h3", {}, "▶ YouTube"),
+        h("p", {}, "Nothing to download. YouTube picks a lighter quality on its own when the connection is slow."),
+        youtubeForm,
+        youtubeError,
+      ),
+    ];
+
+    if (needFile) {
+      // Coming back to a movie from before: carry on with it, or pick something else.
+      const where = state.position > 5 ? ` from ${formatClock(state.position)}` : "";
+      this.sourcePanel.replaceChildren(
+        h("h2", {}, "Welcome back ♡"),
+        h(
+          "div",
+          { class: "source-option continue" },
+          h("h3", {}, `Continue “${state.title}”${where}`),
+          h("p", {}, `Choose your copy of the same file${state.duration ? ` (${formatClock(state.duration)})` : ""}.`),
+          fileButton("Choose my copy", false),
+        ),
+        h("h2", { class: "or" }, "…or watch something else"),
+        ...newMovie,
+      );
+      return;
+    }
+
+    this.sourcePanel.replaceChildren(...present(
+      h("h2", {}, "What are we watching?"),
+      ...newMovie,
       this.choosingNew && state.mode !== "none"
         ? h("button", { class: "button light small", type: "button", onclick: () => { this.picking = false; this.choosingNew = false; this.render(); } }, "Keep the current movie")
         : null,

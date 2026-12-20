@@ -9,6 +9,11 @@ export const CHAT_HISTORY = 40;
 export const NAME_MAX = 40;
 export const ROOM_CAPACITY = 8;
 export const COUNTDOWN_MS = 3_500;
+/** Pressing play after a pause starts everyone after a short 2-1. */
+export const RESUME_MS = 2_000;
+/** Rooms from Our Little Universe: for two people only. */
+export const DUO_PREFIX = "duo_";
+export const isDuoRoom = (room: string) => room.startsWith(DUO_PREFIX);
 export const MESSAGE_MAX_BYTES = 16_384; // room for a voice-call offer (SDP)
 export const SDP_MAX = 12_000;
 /** Rooms nobody has opened for this long are deleted. */
@@ -36,6 +41,10 @@ export type Playback = {
   /** Who made the last change, for "Mya paused" notices. */
   by: string | null;
   byCid: string | null;
+  /** Set when the room paused by itself because someone left. */
+  reason: "left" | null;
+  /** This movie has started playing at least once (until it's rewound to the start). */
+  started: boolean;
 };
 
 export const emptyPlayback: Playback = {
@@ -49,6 +58,8 @@ export const emptyPlayback: Playback = {
   at: 0,
   by: null,
   byCid: null,
+  reason: null,
+  started: false,
 };
 
 export type Member = { cid: string; name: string; ready: boolean; duration: number | null; voice: boolean; muted: boolean };
@@ -83,7 +94,7 @@ export type ServerMessage =
   | { type: "react"; id: string; cid: string; name: string; emoji: Reaction }
   | { type: "signal"; from: string; data: SignalData }
   | { type: "ice"; iceServers: IceServer[] }
-  | { type: "error"; code: "bad-message" | "full" | "slow-down" | "join-first" };
+  | { type: "error"; code: "bad-message" | "full" | "slow-down" | "join-first" | "need-partner" };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -169,6 +180,12 @@ function parseSignal(value: unknown): SignalData | null {
     return { kind: "candidate", candidate: { candidate, sdpMid: sdpMid as string | null, sdpMLineIndex: sdpMLineIndex as number | null } };
   }
   return null;
+}
+
+/** The movie hasn't started yet (or was rewound to the start): starting needs everyone ready. */
+export function isFresh(state: Playback) {
+  // Rooms saved before `started` existed fall back to the position.
+  return !state.playing && !(state.started ?? state.position >= 1);
 }
 
 /** Where the movie should be right now, in seconds. */

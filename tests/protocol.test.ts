@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   countdownRemaining,
+  isFresh,
   durationsDiffer,
   emptyPlayback,
   expectedPosition,
@@ -93,4 +94,11 @@ test("voice call setup messages are validated", () => {
   assert.equal(parseClientMessage(JSON.stringify({ ...offer, data: { kind: "description", description: { type: "offer", sdp: "x".repeat(12_001) } } })), null);
   assert.deepEqual(parseClientMessage('{"type":"voice","on":true}'), { type: "voice", on: true, muted: false });
   assert.deepEqual(parseClientMessage('{"type":"ice"}'), { type: "ice" });
+});
+
+test("a movie needs everyone ready only before it has started", () => {
+  assert.equal(isFresh(emptyPlayback), true);
+  assert.equal(isFresh({ ...emptyPlayback, position: 0.6, started: true }), false);
+  assert.equal(isFresh({ ...emptyPlayback, position: 0, started: false }), true);
+  assert.equal(isFresh({ ...emptyPlayback, playing: true, started: true }), false);
 });
