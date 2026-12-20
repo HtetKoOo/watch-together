@@ -109,7 +109,11 @@ export class RoomConnection {
     const offset = serverTime + rtt / 2 - Date.now();
     this.samples = [...this.samples, { rtt, offset }].slice(-8);
     const best = this.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
-    this.offset = best.offset;
+    // Move the clock gently: a sudden change of the shared clock would look like drift
+    // and set off a correction. Ignore wobbles under 15 ms.
+    const change = best.offset - this.offset;
+    if (this.samples.length <= 2) this.offset = best.offset;
+    else if (Math.abs(change) > 15) this.offset += change * 0.3;
     this.rtt = Math.round(rtt);
   }
 }

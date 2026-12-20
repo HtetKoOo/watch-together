@@ -208,17 +208,24 @@ export type Correction = { kind: "none" } | { kind: "seek"; to: number } | { kin
  * Small drift is fixed by playing a little faster or slower, which nobody notices.
  * Big drift is fixed by jumping. YouTube cannot change speed smoothly, so it only jumps.
  *
- * `correcting` adds hysteresis: a correction starts above 0.12 s but keeps going until
- * the drift is under 0.04 s, so the speed doesn't flip back and forth (which can click).
+ * Two people watching apart can't notice a gap under about a quarter second, and every
+ * speed change can make a phone stutter for a moment. So: leave small gaps alone, start
+ * correcting at 0.25 s, keep going until 0.08 s (no flipping back and forth), and use
+ * gentle speeds.
+ *
+ * `struggling`: this phone is dropping frames (a heavy file). Speeding it up would only
+ * make it stutter more, so it never speeds up, and waits longer before a jump.
  */
-export function syncCorrection(actual: number, expected: number, canAdjustRate: boolean, correcting = false): Correction {
+export function syncCorrection(actual: number, expected: number, canAdjustRate: boolean, correcting = false, struggling = false): Correction {
   const drift = actual - expected;
   const distance = Math.abs(drift);
-  if (distance > (canAdjustRate ? 1 : 1.5)) return { kind: "seek", to: expected };
+  const behind = drift < 0;
+  if (distance > (!canAdjustRate ? 1.5 : struggling && behind ? 2 : 1)) return { kind: "seek", to: expected };
   if (!canAdjustRate) return { kind: "none" };
-  if (distance > 0.35) return { kind: "rate", rate: drift > 0 ? 0.92 : 1.08 };
-  if (distance > (correcting ? 0.04 : 0.12)) return { kind: "rate", rate: drift > 0 ? 0.96 : 1.04 };
-  return { kind: "none" };
+  if (distance <= (correcting ? 0.08 : 0.25)) return { kind: "none" };
+  if (behind && struggling) return { kind: "none" };
+  if (distance > 0.6) return { kind: "rate", rate: behind ? 1.05 : 0.95 };
+  return { kind: "rate", rate: behind ? 1.03 : 0.97 };
 }
 
 export function parseYouTubeId(input: string) {

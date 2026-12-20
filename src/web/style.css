@@ -172,7 +172,8 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 .seek::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; }
 .seek:disabled { opacity: 0.4; }
 @media (max-width: 420px) { .time { display: none; } }
-.stage.idle .controls, .stage.idle .theatre-toggle { opacity: 0; }
+.stage.idle .controls, .stage.idle .theatre-toggle { opacity: 0; visibility: hidden; transition: opacity 0.25s ease, visibility 0s linear 0.25s; }
+.stage.idle { cursor: none; }
 .screen-blocker { position: absolute; inset: 0; }
 .private-pill { padding: 6px 12px; border-radius: 999px; background: var(--rose); color: var(--wine); font-size: 0.85rem; font-weight: 700; white-space: nowrap; }
 .the-end { font-family: var(--serif); font-size: 1.4rem; color: var(--wine) !important; }

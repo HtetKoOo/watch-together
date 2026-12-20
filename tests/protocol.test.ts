@@ -29,20 +29,27 @@ test("a start in the future is a countdown, and the movie waits for it", () => {
   assert.equal(countdownRemaining(scheduled, 14_000), 0);
 });
 
-test("small drift adjusts speed, big drift jumps, YouTube only jumps", () => {
-  assert.deepEqual(syncCorrection(10.1, 10, true), { kind: "none" });
-  assert.deepEqual(syncCorrection(10.2, 10, true), { kind: "rate", rate: 0.96 });
-  assert.deepEqual(syncCorrection(9.8, 10, true), { kind: "rate", rate: 1.04 });
-  assert.deepEqual(syncCorrection(10.8, 10, true), { kind: "rate", rate: 0.92 });
+test("small drift is left alone, larger drift adjusts speed gently, big drift jumps", () => {
+  assert.deepEqual(syncCorrection(10.2, 10, true), { kind: "none" });
+  assert.deepEqual(syncCorrection(10.3, 10, true), { kind: "rate", rate: 0.97 });
+  assert.deepEqual(syncCorrection(9.7, 10, true), { kind: "rate", rate: 1.03 });
+  assert.deepEqual(syncCorrection(10.8, 10, true), { kind: "rate", rate: 0.95 });
   assert.deepEqual(syncCorrection(12, 10, true), { kind: "seek", to: 10 });
   assert.deepEqual(syncCorrection(10.8, 10, false), { kind: "none" });
   assert.deepEqual(syncCorrection(12, 10, false), { kind: "seek", to: 10 });
 });
 
-test("a speed correction keeps going until the drift is really gone", () => {
-  assert.deepEqual(syncCorrection(10.06, 10, true, false), { kind: "none" });
-  assert.deepEqual(syncCorrection(10.06, 10, true, true), { kind: "rate", rate: 0.96 });
-  assert.deepEqual(syncCorrection(10.02, 10, true, true), { kind: "none" });
+test("a speed correction keeps going until the gap is really small", () => {
+  assert.deepEqual(syncCorrection(10.15, 10, true, false), { kind: "none" });
+  assert.deepEqual(syncCorrection(10.15, 10, true, true), { kind: "rate", rate: 0.97 });
+  assert.deepEqual(syncCorrection(10.05, 10, true, true), { kind: "none" });
+});
+
+test("a phone dropping frames is never sped up, and jumps only when far behind", () => {
+  assert.deepEqual(syncCorrection(9.5, 10, true, false, true), { kind: "none" });
+  assert.deepEqual(syncCorrection(8.7, 10, true, false, true), { kind: "none" });
+  assert.deepEqual(syncCorrection(7.5, 10, true, false, true), { kind: "seek", to: 10 });
+  assert.deepEqual(syncCorrection(10.5, 10, true, false, true), { kind: "rate", rate: 0.97 });
 });
 
 test("socket messages are validated", () => {

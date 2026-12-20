@@ -196,6 +196,9 @@ class WatchRoom {
   private settleUntil = 0;
   private correcting = false;
   private rateChangedAt = 0;
+  private stats = { rateChanges: 0, jumps: 0 };
+  private lastCountdown = "";
+  private lastTimeline = "";
   private dragging = false;
   private idleTimer: number | undefined;
   private readonly isDuo: boolean;
@@ -315,10 +318,7 @@ class WatchRoom {
     // In big-screen mode the controls fade while playing; any touch brings them back.
     const wake = () => {
       this.stage.classList.remove("idle");
-      window.clearTimeout(this.idleTimer);
-      this.idleTimer = window.setTimeout(() => {
-        if (this.playback.playing) this.stage.classList.add("idle");
-      }, 3000);
+      this.scheduleIdle();
     };
     this.stage.addEventListener("pointerdown", wake);
     this.stage.addEventListener("pointermove", wake);
@@ -620,8 +620,15 @@ class WatchRoom {
     const state = this.playback;
     const now = this.connection.serverNow();
     const remaining = countdownRemaining(state, now);
-    this.countdown.replaceChildren(...(remaining > 0 ? [h("b", {}, String(Math.ceil(remaining / 1000))), h("small", {}, "starting together ♡")] : []));
-    this.countdown.classList.toggle("on", remaining > 0);
+    // Touch the page as little as possible while a movie plays: on phones, every change
+    // drawn over the video costs a little smoothness.
+    const countdownText = remaining > 0 ? String(Math.ceil(remaining / 1000)) : "";
+    if (countdownText !== this.lastCountdown) {
+      this.lastCountdown = countdownText;
+      this.countdown.replaceChildren(...(countdownText ? [h("b", {}, countdownText), h("small", {}, "starting together ♡")] : []));
+      this.countdown.classList.toggle("on", remaining > 0);
+      if (state.playing && remaining === 0) this.scheduleIdle();
+    }
     // Refresh the words under the video when a countdown finishes.
     if (this.wasCounting && remaining === 0) window.setTimeout(() => this.render());
     this.wasCounting = remaining > 0;
@@ -688,8 +695,11 @@ class WatchRoom {
       }
       // While loading or just after a jump, the clock is unreliable: wait rather than chase it.
       if (player.buffering() || clock < this.settleUntil) return;
-      const fix = syncCorrection(player.time(), expected, player.canAdjustRate, this.correcting);
+      const struggling = player.dropRate() > 0.1;
+      const fix = syncCorrection(player.time(), expected, player.canAdjustRate, this.correcting, struggling);
       if (fix.kind === "seek") {
+        this.stats.jumps++;
+        this.note(`jump ${((player.time() - expected) * 1000).toFixed(0)}ms`);
         this.correcting = false;
         player.setRate(1);
         move(() => player.seek(fix.to + player.startDelay / 2), 1500);
@@ -697,9 +707,10 @@ class WatchRoom {
       }
       this.correcting = fix.kind === "rate";
       const rate = fix.kind === "rate" ? fix.rate : 1;
-      // Change speed at most twice a second; frequent changes can click on some phones.
-      if (rate === 1 || clock - this.rateChangedAt > 500) {
-        if (player.kind === "file") this.rateChangedAt = clock;
+      // Change speed at most once a second; frequent changes can make phones stutter.
+      if (player.kind === "file" && player.rate() !== rate && (rate === 1 || clock - this.rateChangedAt > 1000)) {
+        this.rateChangedAt = clock;
+        this.stats.rateChanges++;
         player.setRate(rate);
       }
     } else {
@@ -733,20 +744,32 @@ class WatchRoom {
       `room ${state.playing ? "PLAYING" : "paused"} pos ${state.position.toFixed(2)} countdown ${countdownRemaining(state, now).toFixed(0)}ms rev ${state.rev}`,
       `me   ${player ? player.time().toFixed(2) : "-"} expected ${expected.toFixed(2)} drift ${player ? ((player.time() - expected) * 1000).toFixed(0) : "-"}ms`,
       `     ${player ? player.debug() : "no player"} tap${this.needsTap ? "!" : "-"} rtt ${this.connection.rtt ?? "-"}ms`,
+      `     speed changes ${this.stats.rateChanges} · jumps ${this.stats.jumps}`,
       ...this.debugLog,
     ].join("\n");
   }
 
   private updateTimeline() {
+    if (this.dragging) return;
     const duration = this.duration();
     const position = this.player?.ready() ? expectedPosition(this.playback, this.connection.serverNow()) : this.playback.position;
+    // Only redraw when the shown second changes, not four times a second.
+    const key = `${Math.floor(position)}/${Math.floor(duration ?? 0)}/${Boolean(this.player)}`;
+    if (key === this.lastTimeline) return;
+    this.lastTimeline = key;
     this.seekBar.max = String(Math.max(1, Math.floor(duration ?? 1)));
     this.seekBar.disabled = !this.player || !duration;
-    if (!this.dragging) {
-      this.seekBar.value = String(Math.floor(position));
-      this.timeLabel.textContent = `${formatClock(position)} / ${formatClock(duration)}`;
-    }
+    this.seekBar.value = String(Math.floor(position));
+    this.timeLabel.textContent = `${formatClock(position)} / ${formatClock(duration)}`;
     this.seekBar.style.setProperty("--progress", `${duration ? Math.min(100, (Number(this.seekBar.value) / duration) * 100) : 0}%`);
+  }
+
+  /** Hide the controls a few seconds into playback, so nothing is drawn over the movie. */
+  private scheduleIdle() {
+    window.clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => {
+      if (this.playback.playing && !this.dragging) this.stage.classList.add("idle");
+    }, 3000);
   }
 
   private async updateWakeLock(want: boolean) {

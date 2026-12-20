@@ -27,6 +27,7 @@ export interface Player {
   pause(): void;
   seek(seconds: number): void;
   setRate(rate: number): void;
+  rate(): number;
   /** Turn the movie down while someone talks on the voice call, then back up. */
   duck(on: boolean): void;
   /** Call from a tap, so later automatic play is allowed (Safari and iPhone). */
@@ -39,6 +40,8 @@ export interface Player {
   unmute(): void;
   /** Short readout for the ?debug view. */
   debug(): string;
+  /** Share of frames dropped recently (0..1): this phone is finding the video heavy. */
+  dropRate(): number;
   destroy(): void;
 }
 
@@ -131,9 +134,21 @@ export class FilePlayer implements Player {
     // video may start with sound later too, e.g. after the next pause.
     void this.video.play().catch(() => undefined);
   }
+  private quality = { dropped: 0, total: 0, rate: 0 };
+  dropRate() {
+    const q = this.video.getVideoPlaybackQuality?.();
+    if (!q) return 0;
+    const total = q.totalVideoFrames - this.quality.total;
+    if (total >= 48) {
+      // Look at the last couple of seconds, not the whole film.
+      this.quality.rate = (q.droppedVideoFrames - this.quality.dropped) / total;
+      this.quality = { dropped: q.droppedVideoFrames, total: q.totalVideoFrames, rate: this.quality.rate };
+    }
+    return this.quality.rate;
+  }
   debug() {
     const v = this.video;
-    return `file rs${v.readyState} ${v.paused ? "paused" : "playing"} ${v.muted ? "muted" : "sound"} rate${v.playbackRate.toFixed(2)} start${(this.startDelay * 1000).toFixed(0)}ms ${v.videoWidth}x${v.videoHeight}`;
+    return `file rs${v.readyState} ${v.paused ? "paused" : "playing"} ${v.muted ? "muted" : "sound"} rate${v.playbackRate.toFixed(2)} start${(this.startDelay * 1000).toFixed(0)}ms ${v.videoWidth}x${v.videoHeight} dropped${(this.quality.rate * 100).toFixed(0)}%`;
   }
   pause() {
     if (!this.video.paused) this.video.pause();
@@ -143,6 +158,9 @@ export class FilePlayer implements Player {
   }
   setRate(rate: number) {
     if (this.video.playbackRate !== rate) this.video.playbackRate = rate;
+  }
+  rate() {
+    return this.video.playbackRate;
   }
   private ducked: number | null = null;
   duck(on: boolean) {
@@ -317,6 +335,9 @@ export class YouTubePlayer implements Player {
   unmute() {
     // YouTube starts from a tap inside its frame instead.
   }
+  dropRate() {
+    return 0;
+  }
   debug() {
     return `youtube state${this.player?.getPlayerState() ?? "-"} ready${this.isReady}`;
   }
@@ -329,6 +350,9 @@ export class YouTubePlayer implements Player {
   }
   seek(seconds: number) {
     this.player?.seekTo(Math.max(0, seconds), true);
+  }
+  rate() {
+    return 1;
   }
   setRate() {
     // YouTube changes speed in steps, which is noticeable, so drift is fixed by seeking.
