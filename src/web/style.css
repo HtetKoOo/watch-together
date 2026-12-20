@@ -131,7 +131,7 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
   position: absolute; z-index: 3; top: 8px; left: 50%; transform: translateX(-50%);
   padding: 8px 16px; border: 0; border-radius: 999px; background: #fff; color: var(--wine);
   font: 700 0.95rem var(--sans); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); cursor: pointer;
-  animation: nudge 1.6s ease-in-out infinite;
+  animation: nudge 1.6s ease-in-out 3;
 }
 @keyframes nudge { 50% { transform: translateX(-50%) scale(1.06); } }
 .debug { margin: 0; padding: 10px; border-radius: 12px; background: #1d1219; color: #9ff0b8; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-x: auto; }
@@ -146,6 +146,9 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
   background: rgba(23, 12, 19, 0.55); opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
 }
 .countdown.on { opacity: 1; }
+/* Layers that aren't showing are removed, not just made clear: on iPhone, anything
+   stacked over a playing video makes Safari draw the video the slow way. */
+.countdown:not(.on), .toast:not(.on), .floaters:empty, .theatre-chat:empty { display: none !important; }
 .countdown { align-content: center; justify-items: center; gap: 4px; }
 .countdown small { font: 600 1rem var(--sans); letter-spacing: 0.04em; color: #f6dbe6; }
 

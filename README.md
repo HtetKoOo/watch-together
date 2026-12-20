@@ -33,6 +33,13 @@ you can chat and send little reactions while you watch.
 - **iPhone and Safari:** a browser may refuse to start a video with sound
   unless the person tapped. Then the movie starts **muted, still in sync**,
   with a "🔇 Tap for sound" button. One tap anywhere turns the sound on.
+- **iPhone Safari:** Safari stutters whenever a video's speed changes, so on
+  iPhone the app never changes speed. It lines up behind each countdown, and
+  if a gap over 0.4 s lasts 3 s, it fixes it with one small jump (at most
+  every 10 s). Videos bigger than 1080p (iPhone 4K/HDR clips) get a hint to
+  use a 1080p copy, because iPhone Safari often stutters on them.
+- **`?plain`:** plays the file on this phone with its own controls and no
+  syncing. Use it to check whether a stutter comes from the file or the app.
 - **Debugging on a real phone:** add `?debug` to a room link (for example
   `/r/abc…?debug`) to see the room's state, this phone's drift and the last
   player events under the video. A screenshot of it helps with bug reports.

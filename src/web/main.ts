@@ -23,7 +23,7 @@ import {
   type ServerMessage,
 } from "../shared/protocol";
 import { RoomConnection, type ConnectionStatus } from "./connection";
-import { FilePlayer, YouTubePlayer, type Player, type PlayerEvents } from "./players";
+import { FilePlayer, YouTubePlayer, isAppleMobile, type Player, type PlayerEvents } from "./players";
 import { VoiceCall } from "./voice";
 
 // ------------------------------------------------------------------ helpers
@@ -197,6 +197,9 @@ class WatchRoom {
   private correcting = false;
   private rateChangedAt = 0;
   private stats = { rateChanges: 0, jumps: 0 };
+  /** For players that can't change speed: when a medium gap first appeared, and the last jump. */
+  private gapSince = 0;
+  private lastGapJump = 0;
   private lastCountdown = "";
   private lastTimeline = "";
   private dragging = false;
@@ -221,6 +224,13 @@ class WatchRoom {
   private readonly debugBox = h("pre", { class: "debug", hidden: true });
   private readonly debugLog: string[] = [];
   private readonly debugOn = new URLSearchParams(location.search).has("debug");
+  /**
+   * ?plain: just play the file here, with the phone's own controls and no syncing.
+   * For checking whether a stutter comes from the file or from the app.
+   */
+  private readonly plainOn = new URLSearchParams(location.search).has("plain");
+  private wakeLockRetryAt = 0;
+  private wakeLockPending = false;
   private reactions: HTMLElement = document.createElement("div");
   private readonly theatreChat = h("div", { class: "theatre-chat", "aria-hidden": "true" });
   private readonly sourcePanel = h("section", { class: "panel source" });
@@ -503,6 +513,8 @@ class WatchRoom {
     return {
       onReady: (duration) => {
         this.mediaDuration = duration;
+        // The picture size arrives with the metadata: re-check the size warning then.
+        window.setTimeout(() => this.render(), 300);
         if (this.player?.kind === "file") {
           this.localDuration = duration;
           const file = this.localFile;
@@ -553,7 +565,7 @@ class WatchRoom {
     this.mediaDuration = null;
     if (!key) return;
     if (key.startsWith("yt:")) this.player = new YouTubePlayer(this.screen, state.youtubeId!, this.playerEvents());
-    else this.player = new FilePlayer(this.screen, file!, this.playerEvents());
+    else this.player = new FilePlayer(this.screen, file!, this.playerEvents(), this.plainOn);
   }
 
   private others() {
@@ -636,7 +648,7 @@ class WatchRoom {
     this.updateTimeline();
     this.renderDebug();
 
-    if (!player || !player.ready() || player.seeking()) return;
+    if (!player || !player.ready() || player.seeking() || this.plainOn) return;
     const clock = performance.now();
     const move = (action: () => void, settleMs = 0) => {
       this.quietUntil = clock + 700;
@@ -703,6 +715,21 @@ class WatchRoom {
         this.correcting = false;
         player.setRate(1);
         move(() => player.seek(fix.to + player.startDelay / 2), 1500);
+        return;
+      }
+      // No speed changes here (iPhone, YouTube): a gap over 0.4 s that stays for 3 s gets
+      // one small jump, at most every 10 s. Rarer than tiny speed changes, and less stutter.
+      if (!player.canAdjustRate) {
+        const gap = Math.abs(player.time() - expected);
+        if (gap < 0.4) this.gapSince = 0;
+        else if (!this.gapSince) this.gapSince = clock;
+        else if (clock - this.gapSince > 3000 && clock - this.lastGapJump > 10_000) {
+          this.gapSince = 0;
+          this.lastGapJump = clock;
+          this.stats.jumps++;
+          this.note(`settle jump ${((player.time() - expected) * 1000).toFixed(0)}ms`);
+          move(() => player.seek(expected + player.startDelay / 2), 1500);
+        }
         return;
       }
       this.correcting = fix.kind === "rate";
@@ -775,14 +802,23 @@ class WatchRoom {
   private async updateWakeLock(want: boolean) {
     const wakeLock = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
     if (!wakeLock) return;
+    // Ask once at a time, and after a refusal wait half a minute before asking again
+    // (asking four times a second made iPhones busy for nothing).
+    if (this.wakeLockPending) return;
     try {
-      if (want && !this.wakeLock && document.visibilityState === "visible") this.wakeLock = await wakeLock.request("screen");
-      else if (!want && this.wakeLock) {
+      if (want && !this.wakeLock && document.visibilityState === "visible" && performance.now() > this.wakeLockRetryAt) {
+        this.wakeLockPending = true;
+        this.wakeLock = await wakeLock.request("screen");
+      } else if (!want && this.wakeLock) {
+        this.wakeLockPending = true;
         await this.wakeLock.release();
         this.wakeLock = null;
       }
     } catch {
       this.wakeLock = null;
+      this.wakeLockRetryAt = performance.now() + 30_000;
+    } finally {
+      this.wakeLockPending = false;
     }
   }
 
@@ -897,6 +933,13 @@ class WatchRoom {
     const items: string[] = [];
     if (this.playerError) items.push(this.playerError);
     if (this.needsTap && this.player?.kind === "youtube") items.push("Tap the video once to join playback (iPhone asks for one tap inside YouTube).");
+    if (this.plainOn) items.push("Plain mode (?plain): this phone just plays the file with its own controls, without syncing. Use it to check whether a stutter comes from the file.");
+    if (this.player?.kind === "file" && isAppleMobile) {
+      const { width, height } = this.player.size();
+      if (width * height > 1920 * 1080 * 1.2) {
+        items.push(`This video is ${Math.max(width, height) >= 3800 ? "4K" : `${width}×${height}`}. iPhone Safari often stutters on videos this big. A 1080p copy plays smoothly: on a Mac, QuickTime Player → File → Export As → 1080p.`);
+      }
+    }
     if (this.player?.kind === "file") {
       const partnerDuration = others.find((member) => member.duration != null)?.duration ?? (this.playback.byCid !== this.cid ? this.playback.duration : null);
       if (durationsDiffer(this.localDuration, partnerDuration)) {

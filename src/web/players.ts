@@ -9,6 +9,9 @@ export type PlayerEvents = {
   onError(message: string): void;
 };
 
+/** iPhone and iPad (iPadOS reports itself as a Mac with touch). */
+export const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 export interface Player {
   readonly kind: "file" | "youtube";
   /** Can drift be fixed by playing slightly faster or slower? */
@@ -42,6 +45,8 @@ export interface Player {
   debug(): string;
   /** Share of frames dropped recently (0..1): this phone is finding the video heavy. */
   dropRate(): number;
+  /** Picture size in pixels, once known. */
+  size(): { width: number; height: number };
   destroy(): void;
 }
 
@@ -55,17 +60,22 @@ const mediaErrors: Record<number, string> = {
 
 export class FilePlayer implements Player {
   readonly kind = "file";
-  readonly canAdjustRate = true;
+  /**
+   * On iPhone, Safari re-times audio and video whenever the speed changes, which shows as a
+   * stutter. There the app lines up only at starts and with a jump if it drifts too far.
+   */
+  readonly canAdjustRate: boolean;
   private readonly video: HTMLVideoElement;
   private readonly url: string;
 
-  constructor(mount: HTMLElement, file: File, events: PlayerEvents) {
+  constructor(mount: HTMLElement, file: File, events: PlayerEvents, plain = false) {
+    this.canAdjustRate = !isAppleMobile && !plain;
     this.url = URL.createObjectURL(file);
     const video = document.createElement("video");
     video.className = "screen-video";
     video.playsInline = true;
     // The app draws its own controls, so every play, pause and jump goes through the room.
-    video.controls = false;
+    video.controls = plain;
     video.disablePictureInPicture = true;
     video.preload = "auto";
     video.setAttribute("webkit-playsinline", "");
@@ -135,6 +145,9 @@ export class FilePlayer implements Player {
     void this.video.play().catch(() => undefined);
   }
   private quality = { dropped: 0, total: 0, rate: 0 };
+  size() {
+    return { width: this.video.videoWidth, height: this.video.videoHeight };
+  }
   dropRate() {
     const q = this.video.getVideoPlaybackQuality?.();
     if (!q) return 0;
@@ -337,6 +350,9 @@ export class YouTubePlayer implements Player {
   }
   dropRate() {
     return 0;
+  }
+  size() {
+    return { width: 0, height: 0 };
   }
   debug() {
     return `youtube state${this.player?.getPlayerState() ?? "-"} ready${this.isReady}`;
