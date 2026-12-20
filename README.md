@@ -30,6 +30,12 @@ you can chat and send little reactions while you watch.
 - **The end:** "The end ♡" offers *Watch again* (back to Ready) or *Pick
   another movie*. If you come back to a room later, you can continue the
   last movie where you stopped, or pick something new.
+- **iPhone and Safari:** a browser may refuse to start a video with sound
+  unless the person tapped. Then the movie starts **muted, still in sync**,
+  with a "🔇 Tap for sound" button. One tap anywhere turns the sound on.
+- **Debugging on a real phone:** add `?debug` to a room link (for example
+  `/r/abc…?debug`) to see the room's state, this phone's drift and the last
+  player events under the video. A screenshot of it helps with bug reports.
 - The app draws its own controls in place of the video's built-in ones, so
   every action goes through the room. It also asks Safari for permission to
   play when you tap, so a start from the other phone isn't blocked later.

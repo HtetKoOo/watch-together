@@ -126,7 +126,7 @@ function renderHome() {
 function startRoom(room: string) {
   // A link from Our Little Universe can carry a name after # (never sent to the server).
   const fromLink = cleanName(new URLSearchParams(location.hash.slice(1)).get("name"));
-  if (location.hash) history.replaceState(null, "", location.pathname);
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   if (fromLink) store.set("wt:name", fromLink);
   let cid = store.get("wt:cid");
   if (!cid || !/^[A-Za-z0-9_-]{8,64}$/.test(cid)) {
@@ -191,6 +191,7 @@ class WatchRoom {
   private mediaDuration: number | null = null;
   private endSent = false;
   private wasCounting = false;
+  private lastPlayCall = 0;
   /** No drift fixes until this time (ms): a jump or start is still settling. */
   private settleUntil = 0;
   private correcting = false;
@@ -213,6 +214,10 @@ class WatchRoom {
   private readonly floaters = h("div", { class: "floaters", "aria-hidden": "true" });
   private readonly toast = h("div", { class: "toast", role: "status" });
   private readonly tapOverlay = h("button", { class: "tap-overlay", type: "button" }, "▶ Tap to join playback");
+  private readonly soundButton = h("button", { class: "sound-button", type: "button", hidden: true }, "🔇 Tap for sound");
+  private readonly debugBox = h("pre", { class: "debug", hidden: true });
+  private readonly debugLog: string[] = [];
+  private readonly debugOn = new URLSearchParams(location.search).has("debug");
   private reactions: HTMLElement = document.createElement("div");
   private readonly theatreChat = h("div", { class: "theatre-chat", "aria-hidden": "true" });
   private readonly sourcePanel = h("section", { class: "panel source" });
@@ -318,6 +323,20 @@ class WatchRoom {
     this.stage.addEventListener("pointerdown", wake);
     this.stage.addEventListener("pointermove", wake);
 
+    // Any tap on the page counts as permission to play with sound (Safari, iPhone):
+    // use it to turn sound back on after a muted start, and to unlock the video early.
+    const anyTap = () => {
+      const player = this.player;
+      if (!player) return;
+      if (player.autoMuted) {
+        player.unmute();
+        this.note("unmuted by tap");
+        this.render();
+      } else void this.unlockFromTap();
+    };
+    document.addEventListener("click", anyTap, true);
+    document.addEventListener("touchend", anyTap, true);
+
     this.tapOverlay.addEventListener("click", async () => {
       this.needsTap = false;
       this.quietUntil = performance.now() + 800;
@@ -339,6 +358,7 @@ class WatchRoom {
       this.floaters,
       this.toast,
       this.tapOverlay,
+      this.soundButton,
       this.theatreChat,
       controls,
       h("button", { class: "theatre-toggle", type: "button", "aria-label": "Big screen", onclick: theatre }, "⛶"),
@@ -377,6 +397,7 @@ class WatchRoom {
         this.stage,
         this.reactions,
         this.voiceBar,
+        this.debugBox,
         this.warnings,
         this.readyBar,
         this.sourcePanel,
@@ -498,12 +519,16 @@ class WatchRoom {
       // Only starts and stops the app didn't make come here (headphones, lock screen,
       // a tap inside YouTube). Treat them like pressing the app's own buttons.
       onPlay: () => {
+        this.note(`play event${quiet() ? " (ours)" : ""}`);
         if (quiet() || !this.player || this.playback.playing) return;
         this.primaryAction(false);
       },
       onPause: () => {
+        this.note(`pause event${quiet() ? " (ours)" : ""}`);
         if (quiet() || !this.player || !this.playback.playing) return;
         if (this.ended()) return;
+        // A start the browser refused can also show up as a pause; that isn't the person.
+        if (performance.now() - this.lastPlayCall < 3000) return;
         this.sendControl("pause", this.player.time());
       },
       onError: (message) => {
@@ -602,6 +627,7 @@ class WatchRoom {
     this.wasCounting = remaining > 0;
     void this.updateWakeLock(state.playing);
     this.updateTimeline();
+    this.renderDebug();
 
     if (!player || !player.ready() || player.seeking()) return;
     const clock = performance.now();
@@ -639,13 +665,13 @@ class WatchRoom {
       this.endSent = false;
       if (player.paused()) {
         if (this.needsTap) return;
+        this.lastPlayCall = clock;
         move(() => {
           if (!this.wantedPlayAt) this.wantedPlayAt = clock;
           void player.play().then((started) => {
-            if (!started) {
-              this.needsTap = true;
-              this.render();
-            }
+            this.note(started ? (player.autoMuted ? "started muted (browser rule)" : "started") : "start refused");
+            if (!started) this.needsTap = true;
+            this.render();
           });
         }, 900);
         // YouTube can't report a blocked start, so notice when it never begins.
@@ -686,6 +712,29 @@ class WatchRoom {
       // there is the visible "skip"); the next start lines everyone up behind the countdown.
       if (Math.abs(player.time() - state.position) > 1) move(() => player.seek(state.position));
     }
+  }
+
+  private note(text: string) {
+    if (!this.debugOn) return;
+    const time = new Date().toISOString().slice(17, 23);
+    this.debugLog.unshift(`${time} ${text}`);
+    this.debugLog.length = Math.min(this.debugLog.length, 8);
+  }
+
+  /** Open a room with ?debug to see what each phone is doing (for bug reports). */
+  private renderDebug() {
+    if (!this.debugOn) return;
+    this.debugBox.hidden = false;
+    const state = this.playback;
+    const now = this.connection.serverNow();
+    const player = this.player;
+    const expected = expectedPosition(state, now);
+    this.debugBox.textContent = [
+      `room ${state.playing ? "PLAYING" : "paused"} pos ${state.position.toFixed(2)} countdown ${countdownRemaining(state, now).toFixed(0)}ms rev ${state.rev}`,
+      `me   ${player ? player.time().toFixed(2) : "-"} expected ${expected.toFixed(2)} drift ${player ? ((player.time() - expected) * 1000).toFixed(0) : "-"}ms`,
+      `     ${player ? player.debug() : "no player"} tap${this.needsTap ? "!" : "-"} rtt ${this.connection.rtt ?? "-"}ms`,
+      ...this.debugLog,
+    ].join("\n");
   }
 
   private updateTimeline() {
@@ -749,6 +798,7 @@ class WatchRoom {
 
     // YouTube needs its own frame tapped, so it gets a note instead of this layer.
     this.tapOverlay.hidden = !this.needsTap || this.player?.kind === "youtube";
+    this.soundButton.hidden = !this.player?.autoMuted;
     this.renderVoice(others);
     this.renderStageEmpty();
     this.renderWarnings(others);

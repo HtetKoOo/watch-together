@@ -33,6 +33,12 @@ export interface Player {
   unlock(): Promise<void>;
   /** YouTube on iPhone only starts from a tap inside its own frame. */
   allowDirectTouch(allow: boolean): void;
+  /** The browser refused to start with sound, so it is playing muted to stay in sync. */
+  readonly autoMuted: boolean;
+  /** Call from a tap: turns the sound back on after a muted start. */
+  unmute(): void;
+  /** Short readout for the ?debug view. */
+  debug(): string;
   destroy(): void;
 }
 
@@ -87,17 +93,47 @@ export class FilePlayer implements Player {
     return !this.video.paused && this.video.readyState < 3;
   }
   startDelay = 0.08;
+  autoMuted = false;
   async play() {
     const started = performance.now();
-    try {
-      await this.video.play();
+    const learn = () => {
       // Learn this phone's start-up time, so a shared start can begin a touch earlier.
       const delay = Math.min(0.5, (performance.now() - started) / 1000);
       this.startDelay = this.startDelay * 0.6 + delay * 0.4;
+    };
+    try {
+      await this.video.play();
+      learn();
       return true;
     } catch {
-      return false;
+      // Safari (above all on iPhone) refuses a start with sound that wasn't a tap.
+      // A muted start is always allowed: stay in sync silently and ask for one tap.
+      if (this.video.muted) return false;
+      this.video.muted = true;
+      this.autoMuted = true;
+      try {
+        await this.video.play();
+        learn();
+        return true;
+      } catch {
+        this.video.muted = false;
+        this.autoMuted = false;
+        return false;
+      }
     }
+  }
+  unmute() {
+    if (!this.autoMuted) return;
+    this.video.muted = false;
+    this.autoMuted = false;
+    this.unlocked = true;
+    // Calling play inside the tap (even while already playing) is what tells Safari this
+    // video may start with sound later too, e.g. after the next pause.
+    void this.video.play().catch(() => undefined);
+  }
+  debug() {
+    const v = this.video;
+    return `file rs${v.readyState} ${v.paused ? "paused" : "playing"} ${v.muted ? "muted" : "sound"} rate${v.playbackRate.toFixed(2)} start${(this.startDelay * 1000).toFixed(0)}ms ${v.videoWidth}x${v.videoHeight}`;
   }
   pause() {
     if (!this.video.paused) this.video.pause();
@@ -277,6 +313,13 @@ export class YouTubePlayer implements Player {
     return this.player?.getPlayerState() === BUFFERING;
   }
   readonly startDelay = 0.25;
+  readonly autoMuted = false;
+  unmute() {
+    // YouTube starts from a tap inside its frame instead.
+  }
+  debug() {
+    return `youtube state${this.player?.getPlayerState() ?? "-"} ready${this.isReady}`;
+  }
   async play() {
     this.player?.playVideo();
     return true;
