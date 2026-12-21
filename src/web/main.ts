@@ -222,6 +222,10 @@ class WatchRoom {
   private readonly tapOverlay = h("button", { class: "tap-overlay", type: "button" }, "▶ Tap to join playback");
   private readonly soundButton = h("button", { class: "sound-button", type: "button", hidden: true }, "🔇 Tap for sound");
   private readonly debugBox = h("pre", { class: "debug", hidden: true });
+  /** Face bubbles over the movie, one per camera (kept between redraws so video never restarts). */
+  private readonly faces = h("div", { class: "faces" });
+  private readonly faceBubbles = new Map<string, { bubble: HTMLElement; video: HTMLVideoElement }>();
+  private cameraWasPaused = false;
   private readonly debugLog: string[] = [];
   private readonly debugOn = new URLSearchParams(location.search).has("debug");
   /**
@@ -289,8 +293,10 @@ class WatchRoom {
     const setTheatre = (on: boolean) => {
       document.body.classList.toggle("theatre", on);
       // In real fullscreen only the stage is drawn, so the reactions move inside it.
-      if (on) this.stage.append(this.reactions);
-      else this.stage.after(this.reactions);
+      // The faces too: under the video normally (so they never cover the movie), over it
+      // in big-screen mode.
+      if (on) this.stage.append(this.faces, this.reactions);
+      else this.stage.after(this.faces, this.reactions);
     };
     const theatre = () => {
       const on = !document.body.classList.contains("theatre");
@@ -405,6 +411,7 @@ class WatchRoom {
         ),
         this.people,
         this.stage,
+        this.faces,
         this.reactions,
         this.voiceBar,
         this.debugBox,
@@ -848,6 +855,7 @@ class WatchRoom {
           "span",
           { class: `chip${member.voice && this.voice.isSpeaking(member.cid) ? " speaking" : ""}` },
           member.voice ? (member.muted ? "🔇 " : "🎙 ") : "",
+          member.camera ? "📷 " : "",
           member.name,
           member.ready ? " ✓ ready" : "",
         ),
@@ -856,6 +864,7 @@ class WatchRoom {
     ));
 
     // YouTube needs its own frame tapped, so it gets a note instead of this layer.
+    this.renderFaces(others);
     this.tapOverlay.hidden = !this.needsTap || this.player?.kind === "youtube";
     this.soundButton.hidden = !this.player?.autoMuted;
     this.renderVoice(others);
@@ -900,10 +909,27 @@ class WatchRoom {
           ? "Connecting voice…"
           : `On voice with ${inVoice.map((member) => member.name).join(", ")} ♡`;
     const hintSeen = store.get("wt:earphones") === "1";
+    if (voice.cameraPausedForNetwork && !this.cameraWasPaused) this.showToast("📷 Camera paused: the connection is weak. Voice keeps going.");
+    this.cameraWasPaused = voice.cameraPausedForNetwork;
+    const cameraButton = h(
+      "button",
+      {
+        class: `button small${voice.camera ? "" : " light"}`,
+        type: "button",
+        disabled: voice.cameraStarting,
+        onclick: () => (voice.camera ? voice.stopCamera() : void voice.startCamera()),
+      },
+      voice.cameraStarting ? "Starting camera…" : voice.camera ? "📷 Camera off" : "📷 Camera",
+    );
     this.voiceBar.replaceChildren(...present(
       h("p", {}, text),
       h("button", { class: `button small${voice.muted ? "" : " light"}`, type: "button", onclick: () => voice.toggleMute() }, voice.muted ? "🔇 Unmute" : "🎙 Mute"),
+      cameraButton,
       h("button", { class: "button light small", type: "button", onclick: () => voice.leave() }, "Leave voice"),
+      voice.cameraError ? h("p", { class: "hint" }, voice.cameraError) : null,
+      voice.cameraPausedForNetwork && !voice.camera
+        ? h("p", { class: "hint" }, "📷 Your camera paused because the connection got weak, so the movie and voice stay smooth. Tap Camera to try again.")
+        : null,
       hintSeen
         ? null
         : h(
@@ -913,6 +939,43 @@ class WatchRoom {
             h("button", { class: "link", type: "button", onclick: () => { store.set("wt:earphones", "1"); this.render(); } }, "Got it"),
           ),
     ));
+  }
+
+  /** Bubbles for each camera that is on: theirs, plus a small mirror of mine. */
+  private renderFaces(others: Member[]) {
+    const voice = this.voice;
+    const wanted = new Map<string, { stream: MediaStream; name: string; mine: boolean }>();
+    for (const member of others) {
+      const stream = member.voice && member.camera ? voice.remoteVideo(member.cid) : null;
+      if (stream) wanted.set(member.cid, { stream, name: member.name, mine: false });
+    }
+    if (voice.camera) wanted.set(this.cid, { stream: voice.camera, name: "You", mine: true });
+
+    for (const [cid, face] of this.faceBubbles) {
+      if (!wanted.has(cid)) {
+        face.video.srcObject = null;
+        face.bubble.remove();
+        this.faceBubbles.delete(cid);
+      }
+    }
+    for (const [cid, want] of wanted) {
+      let face = this.faceBubbles.get(cid);
+      if (!face) {
+        const video = h("video", { autoplay: true, playsinline: true, muted: true, "aria-hidden": "true" }) as HTMLVideoElement;
+        video.muted = true; // sound comes through the call, not this picture
+        const bubble = h("button", { type: "button", class: `face${want.mine ? " mine" : ""}`, "aria-label": `${want.name}'s camera. Tap to make it bigger or smaller` }, video, h("small", {}, want.name));
+        bubble.addEventListener("click", () => bubble.classList.toggle("big"));
+        // Their face first, my mirror last.
+        if (want.mine) this.faces.append(bubble);
+        else this.faces.prepend(bubble);
+        face = { bubble, video };
+        this.faceBubbles.set(cid, face);
+      }
+      if (face.video.srcObject !== want.stream) {
+        face.video.srcObject = want.stream;
+        void face.video.play().catch(() => undefined);
+      }
+    }
   }
 
   private renderStageEmpty() {

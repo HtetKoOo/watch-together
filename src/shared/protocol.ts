@@ -64,10 +64,12 @@ export const emptyPlayback: Playback = {
   started: false,
 };
 
-export type Member = { cid: string; name: string; ready: boolean; duration: number | null; voice: boolean; muted: boolean };
+export type Member = { cid: string; name: string; ready: boolean; duration: number | null; voice: boolean; muted: boolean; camera: boolean };
 
 /** WebRTC setup messages for the voice call, passed between two people by the room. */
 export type SignalData =
+  /** Start this connection over from scratch (it got stuck while setting up). */
+  | { kind: "reset" }
   | { kind: "description"; description: { type: "offer" | "answer"; sdp: string } }
   | { kind: "candidate"; candidate: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null } };
 
@@ -83,7 +85,7 @@ export type ClientMessage =
   | { type: "ready"; ready: boolean; duration: number | null }
   | { type: "chat"; text: string }
   | { type: "react"; emoji: Reaction }
-  | { type: "voice"; on: boolean; muted: boolean }
+  | { type: "voice"; on: boolean; muted: boolean; camera: boolean }
   | { type: "signal"; to: string; data: SignalData }
   | { type: "ice" };
 
@@ -152,7 +154,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "react":
       return REACTIONS.includes(data.emoji as Reaction) ? { type: "react", emoji: data.emoji as Reaction } : null;
     case "voice":
-      return typeof data.on === "boolean" ? { type: "voice", on: data.on, muted: data.muted === true } : null;
+      return typeof data.on === "boolean" ? { type: "voice", on: data.on, muted: data.muted === true, camera: data.on && data.camera === true } : null;
     case "ice":
       return { type: "ice" };
     case "signal": {
@@ -167,6 +169,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
 
 function parseSignal(value: unknown): SignalData | null {
   if (!isObject(value)) return null;
+  if (value.kind === "reset") return { kind: "reset" };
   if (value.kind === "description" && isObject(value.description)) {
     const { type, sdp } = value.description;
     if ((type === "offer" || type === "answer") && typeof sdp === "string" && sdp.length <= SDP_MAX) {

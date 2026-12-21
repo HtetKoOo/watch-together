@@ -41,6 +41,7 @@ type Joined = {
   duration: number | null;
   voice: boolean;
   muted: boolean;
+  camera: boolean;
   capacity: number;
   bucket?: Bucket;
   chatBucket?: Bucket;
@@ -108,7 +109,7 @@ export class Room extends DurableObject<Env> {
         this.send(ws, { type: "error", code: "full" });
         return ws.close(4003, "room full");
       }
-      ws.serializeAttachment({ joined: true, cid: message.cid, name: message.name, ready: false, duration: null, voice: false, muted: false, capacity: attachment.capacity, bucket: attachment.bucket } satisfies Joined);
+      ws.serializeAttachment({ joined: true, cid: message.cid, name: message.name, ready: false, duration: null, voice: false, muted: false, camera: false, capacity: attachment.capacity, bucket: attachment.bucket } satisfies Joined);
       // Keep the room for 30 days after its last visit, then clean it up.
       await this.ctx.storage.setAlarm(now + ROOM_TTL_MS);
       const [state, chat] = await Promise.all([this.state(), this.chat()]);
@@ -186,7 +187,7 @@ export class Room extends DurableObject<Env> {
       case "react":
         return this.broadcast({ type: "react", id: crypto.randomUUID(), cid: me.cid, name: me.name, emoji: message.emoji });
       case "voice":
-        this.patch(ws, { voice: message.on, muted: message.on && message.muted });
+        this.patch(ws, { voice: message.on, muted: message.on && message.muted, camera: message.camera });
         return this.broadcast({ type: "members", members: this.members() });
       case "signal": {
         // Pass call setup straight to the other person's open voice socket.
@@ -259,6 +260,7 @@ export class Room extends DurableObject<Env> {
         duration: existing?.duration ?? attachment.duration,
         voice: Boolean(existing?.voice || attachment.voice),
         muted: existing?.voice ? existing.muted : attachment.muted,
+        camera: Boolean(existing?.camera || attachment.camera),
       });
     }
     return [...people.values()];

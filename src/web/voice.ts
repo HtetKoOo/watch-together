@@ -1,10 +1,19 @@
 import type { ClientMessage, IceServer, Member, SignalData } from "../shared/protocol";
+import { CAMERA_LIMITS, CAMERA_START, nextCameraHealth, type CameraHealth, type CameraSample } from "./camera-quality";
 
 /** Voice uses Opus at a low bitrate: clear speech for about 15 MB an hour. */
 const VOICE_BITRATE = 32_000;
 const SPEAKING_LEVEL = 0.035;
 
 export type PeerState = "connecting" | "connected" | "failed";
+
+/** Small and light on purpose: a face, not a film. */
+const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
+  facingMode: "user",
+  width: { ideal: 320 },
+  height: { ideal: 240 },
+  frameRate: { ideal: 15, max: 15 },
+};
 
 type Options = {
   me: string;
@@ -24,6 +33,14 @@ export class VoiceCall {
   error = "";
   /** cid → 0..1 loudness, updated a few times a second. */
   readonly levels = new Map<string, number>();
+  /** My camera, when it's on (also shown to me as a small mirror). */
+  camera: MediaStream | null = null;
+  cameraStarting = false;
+  cameraError = "";
+  /** Set when the camera turned itself off because the connection was weak. */
+  cameraPausedForNetwork = false;
+  private cameraHealth: CameraHealth = CAMERA_START;
+  private cameraCheckAt = 0;
 
   private stream: MediaStream | null = null;
   private iceServers: IceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }];
@@ -69,7 +86,7 @@ export class VoiceCall {
     this.joining = false;
     this.active = true;
     this.muted = false;
-    this.options.send({ type: "voice", on: true, muted: false });
+    this.sendState();
     this.meterTimer = window.setInterval(() => void this.measure(), 250);
     this.sync(this.members);
     this.options.onChange();
@@ -77,6 +94,7 @@ export class VoiceCall {
 
   leave() {
     if (!this.active && !this.joining) return;
+    this.stopCameraTracks();
     this.active = false;
     this.joining = false;
     for (const peer of this.peers.values()) peer.close();
@@ -86,15 +104,69 @@ export class VoiceCall {
     this.stream = null;
     this.meter = null;
     window.clearInterval(this.meterTimer);
-    this.options.send({ type: "voice", on: false, muted: false });
+    this.options.send({ type: "voice", on: false, muted: false, camera: false });
     this.options.onChange();
+  }
+
+  /** Call from a tap. Needs voice to be on: the camera rides on the same connections. */
+  async startCamera() {
+    if (!this.active || this.camera || this.cameraStarting) return;
+    this.cameraStarting = true;
+    this.cameraError = "";
+    this.cameraPausedForNetwork = false;
+    this.options.onChange();
+    try {
+      // Video only: asking for the microphone again would stop the one in use on iPhone.
+      this.camera = await navigator.mediaDevices.getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false });
+    } catch (error) {
+      this.cameraError =
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Camera access was blocked. Allow it for this site in your browser settings, then try again."
+          : "No camera was found, or another app is using it.";
+      this.cameraStarting = false;
+      this.options.onChange();
+      return;
+    }
+    this.cameraStarting = false;
+    if (!this.active) {
+      this.stopCameraTracks();
+      return;
+    }
+    const track = this.camera.getVideoTracks()[0];
+    if (track) track.contentHint = "motion";
+    this.cameraHealth = CAMERA_START;
+    for (const peer of this.peers.values()) void peer.setVideo(track ?? null, CAMERA_LIMITS.normal);
+    this.sendState();
+    this.options.onChange();
+  }
+
+  stopCamera() {
+    if (!this.camera) return;
+    this.stopCameraTracks();
+    for (const peer of this.peers.values()) void peer.setVideo(null, CAMERA_LIMITS.normal);
+    this.sendState();
+    this.options.onChange();
+  }
+
+  /** Their face, once it arrives. */
+  remoteVideo(cid: string) {
+    return this.peers.get(cid)?.video ?? null;
+  }
+
+  private stopCameraTracks() {
+    this.camera?.getTracks().forEach((track) => track.stop());
+    this.camera = null;
+  }
+
+  private sendState() {
+    this.options.send({ type: "voice", on: this.active, muted: this.muted, camera: this.active && Boolean(this.camera) });
   }
 
   toggleMute() {
     if (!this.active || !this.stream) return;
     this.muted = !this.muted;
     for (const track of this.stream.getAudioTracks()) track.enabled = !this.muted;
-    this.options.send({ type: "voice", on: true, muted: this.muted });
+    this.sendState();
     this.options.onChange();
   }
 
@@ -103,7 +175,7 @@ export class VoiceCall {
     if (!this.active) return;
     for (const peer of this.peers.values()) peer.close();
     this.peers.clear();
-    this.options.send({ type: "voice", on: true, muted: this.muted });
+    this.sendState();
   }
 
   /** Match the connections to who is in voice right now. */
@@ -118,13 +190,46 @@ export class VoiceCall {
         this.levels.delete(cid);
       }
     }
-    for (const cid of inVoice) this.peer(cid);
+    // Only one side starts each connection (the one with the larger id); the other waits
+    // for its offer. Both starting at once could leave the call stuck on some phones.
+    for (const cid of inVoice) if (this.leads(cid)) this.peer(cid);
     this.options.onChange();
+  }
+
+  private leads(cid: string) {
+    return this.options.me > cid;
   }
 
   receiveSignal(from: string, data: SignalData) {
     if (!this.active) return;
+    if (data.kind === "reset") {
+      // They are starting over: drop ours; their fresh offer makes a new one.
+      this.dropPeer(from);
+      this.options.onChange();
+      return;
+    }
     void this.peer(from).receive(data);
+  }
+
+  private dropPeer(cid: string) {
+    this.peers.get(cid)?.close();
+    this.peers.delete(cid);
+    this.levels.delete(cid);
+  }
+
+  /** A connection that hasn't come up in 8 s starts over, led by the side that started it. */
+  private restartStuck() {
+    for (const [cid, peer] of this.peers) {
+      if (!this.leads(cid) || !peer.stuck()) continue;
+      this.dropPeer(cid);
+      this.options.send({ type: "signal", to: cid, data: { kind: "reset" } });
+      window.setTimeout(() => {
+        if (this.active && !this.peers.has(cid) && this.members.some((m) => m.cid === cid && m.voice)) {
+          this.peer(cid);
+          this.options.onChange();
+        }
+      }, 400);
+    }
   }
 
   receiveIce(servers: IceServer[]) {
@@ -159,6 +264,7 @@ export class VoiceCall {
         stream: this.stream!,
         iceServers: this.iceServers,
         send: (data) => this.options.send({ type: "signal", to: cid, data }),
+        camera: this.camera?.getVideoTracks()[0] ?? null,
         onState: () => this.options.onChange(),
       });
       this.peers.set(cid, peer);
@@ -188,10 +294,37 @@ export class VoiceCall {
   private async measure() {
     const before = this.speakingKey();
     this.levels.set(this.options.me, this.muted ? 0 : (this.meter?.() ?? 0));
+    this.restartStuck();
     await Promise.all([...this.peers.values()].map((peer) => peer.updateLevel()));
     for (const [cid, peer] of this.peers) this.levels.set(cid, peer.level);
+    await this.checkCamera();
     // Only redraw when someone starts or stops talking.
     if (this.speakingKey() !== before) this.options.onChange();
+  }
+
+  /** Every 2 s: lighten the camera on a weak connection, and pause it if that isn't enough. */
+  private async checkCamera() {
+    const now = performance.now();
+    if (!this.camera || now < this.cameraCheckAt) return;
+    this.cameraCheckAt = now + 2000;
+    const samples = await Promise.all([...this.peers.values()].map((peer) => peer.cameraSample()));
+    // Judge by the worst connection.
+    const sample = samples.filter((s): s is CameraSample => s !== null).reduce<CameraSample | null>((worst, s) => {
+      if (!worst) return s;
+      return (s.availableOutgoingBitrate ?? Infinity) < (worst.availableOutgoingBitrate ?? Infinity) || (s.roundTripTime ?? 0) > (worst.roundTripTime ?? 0) ? s : worst;
+    }, null);
+    if (!sample) return;
+    const before = this.cameraHealth.level;
+    this.cameraHealth = nextCameraHealth(this.cameraHealth, sample);
+    const level = this.cameraHealth.level;
+    if (level === before) return;
+    if (level === "off") {
+      this.stopCamera();
+      this.cameraPausedForNetwork = true;
+      this.options.onChange();
+      return;
+    }
+    for (const peer of this.peers.values()) void peer.limitVideo(CAMERA_LIMITS[level]);
   }
 
   isSpeaking(cid: string) {
@@ -214,6 +347,8 @@ type PeerOptions = {
   stream: MediaStream;
   iceServers: IceServer[];
   send(data: SignalData): void;
+  /** My camera track, if it is already on when this connection starts. */
+  camera: MediaStreamTrack | null;
   onState(): void;
 };
 
@@ -222,10 +357,15 @@ class Peer {
   state: PeerState = "connecting";
   /** Their loudness, from the connection's own stats (works the same in every browser). */
   level = 0;
+  /** Their camera, when they send one. */
+  video: MediaStream | null = null;
+  private videoSender: RTCRtpSender | null = null;
   private readonly pc: RTCPeerConnection;
   private readonly audio: HTMLAudioElement;
   private makingOffer = false;
   private ignoreOffer = false;
+  private readonly createdAt = performance.now();
+  private everConnected = false;
 
   constructor(private readonly options: PeerOptions) {
     this.pc = new RTCPeerConnection({ iceServers: options.iceServers, bundlePolicy: "max-bundle" });
@@ -236,6 +376,7 @@ class Peer {
     document.body.append(this.audio);
 
     for (const track of options.stream.getAudioTracks()) this.pc.addTrack(track, options.stream);
+    if (options.camera) void this.setVideo(options.camera, CAMERA_LIMITS.normal);
 
     this.pc.onnegotiationneeded = async () => {
       try {
@@ -255,6 +396,13 @@ class Peer {
       }
     };
     this.pc.ontrack = ({ streams, track }) => {
+      if (track.kind === "video") {
+        this.video = new MediaStream([track]);
+        track.onunmute = () => options.onState();
+        track.onmute = () => options.onState();
+        options.onState();
+        return;
+      }
       const stream = streams[0] ?? new MediaStream([track]);
       this.audio.srcObject = stream;
       void this.audio.play().catch(() => undefined);
@@ -263,6 +411,7 @@ class Peer {
       const state = this.pc.connectionState;
       if (state === "connected") {
         this.state = "connected";
+        this.everConnected = true;
         void this.limitBitrate();
       } else if (state === "failed") {
         this.state = "failed";
@@ -272,26 +421,100 @@ class Peer {
     };
   }
 
-  async receive(data: SignalData) {
-    try {
-      if (data.kind === "description") {
-        const offerCollision = data.description.type === "offer" && (this.makingOffer || this.pc.signalingState !== "stable");
-        this.ignoreOffer = !this.options.polite && offerCollision;
-        if (this.ignoreOffer) return;
-        await this.pc.setRemoteDescription(data.description);
-        if (data.description.type === "offer") {
-          await this.pc.setLocalDescription();
-          this.sendDescription();
-        }
-      } else {
-        try {
-          await this.pc.addIceCandidate(data.candidate);
-        } catch (error) {
-          if (!this.ignoreOffer) throw error;
-        }
+  /** Still not through 8 s after starting (later drops are handled by ICE restart). */
+  stuck() {
+    return this.state !== "connected" && !this.everConnected && performance.now() - this.createdAt > 8000;
+  }
+
+  /** Setup messages are handled strictly one after another, in the order they arrived. */
+  private inbox: Promise<void> = Promise.resolve();
+  /** Route candidates that arrive before the description they belong to. */
+  private earlyCandidates: RTCIceCandidateInit[] = [];
+
+  receive(data: SignalData) {
+    this.inbox = this.inbox.then(() => this.handle(data)).catch(() => undefined);
+    return this.inbox;
+  }
+
+  private async handle(data: SignalData) {
+    if (data.kind === "description") {
+      const offerCollision = data.description.type === "offer" && (this.makingOffer || this.pc.signalingState !== "stable");
+      this.ignoreOffer = !this.options.polite && offerCollision;
+      if (this.ignoreOffer) return;
+      await this.pc.setRemoteDescription(data.description);
+      // Candidates that came in too early can be used now.
+      const early = this.earlyCandidates.splice(0);
+      for (const candidate of early) await this.pc.addIceCandidate(candidate).catch(() => undefined);
+      if (data.description.type === "offer") {
+        await this.pc.setLocalDescription();
+        this.sendDescription();
       }
+      return;
+    }
+    if (data.kind !== "candidate") return;
+    if (!this.pc.remoteDescription) {
+      // Arrived before its description: keep it instead of losing it (that left calls stuck).
+      this.earlyCandidates.push(data.candidate);
+      return;
+    }
+    try {
+      await this.pc.addIceCandidate(data.candidate);
+    } catch (error) {
+      if (!this.ignoreOffer) throw error;
+    }
+  }
+
+  /**
+   * Turn my camera on or off for this person. The first time adds a video line to the
+   * connection (one quick renegotiation); after that, on and off just swap the track.
+   */
+  async setVideo(track: MediaStreamTrack | null, limits: { maxBitrate: number; maxFramerate: number }) {
+    try {
+      if (!this.videoSender) {
+        if (!track) return;
+        this.videoSender = this.pc.addTrack(track, new MediaStream([track]));
+      } else await this.videoSender.replaceTrack(track);
+      if (track) await this.limitVideo(limits);
     } catch {
-      // A broken step: the connection restarts itself through ICE or the next negotiation.
+      // The connection is closing or restarting; the next connection picks the camera up.
+    }
+  }
+
+  async limitVideo(limits: { maxBitrate: number; maxFramerate: number }) {
+    const sender = this.videoSender;
+    if (!sender) return;
+    try {
+      const parameters = sender.getParameters();
+      parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+      parameters.encodings[0].maxBitrate = limits.maxBitrate;
+      parameters.encodings[0].maxFramerate = limits.maxFramerate;
+      // On a weak connection, keep the face moving and let the picture get softer.
+      (parameters as RTCRtpSendParameters & { degradationPreference?: string }).degradationPreference = "maintain-framerate";
+      await sender.setParameters(parameters);
+    } catch {
+      // Not allowed yet (before the connection is set up); applied again on the next change.
+    }
+  }
+
+  /** How my camera is getting through to this person, for camera-quality.ts. */
+  async cameraSample(): Promise<CameraSample | null> {
+    if (!this.videoSender?.track || this.state !== "connected") return null;
+    try {
+      const stats = await this.pc.getStats();
+      const sample: CameraSample = {};
+      stats.forEach((report: Record<string, unknown>) => {
+        if (report.type === "outbound-rtp" && report.kind === "video") {
+          if (typeof report.qualityLimitationReason === "string") sample.qualityLimitationReason = report.qualityLimitationReason;
+          if (typeof report.framesPerSecond === "number") sample.framesPerSecond = report.framesPerSecond;
+        }
+        if (report.type === "candidate-pair" && report.nominated && report.state === "succeeded") {
+          if (typeof report.availableOutgoingBitrate === "number") sample.availableOutgoingBitrate = report.availableOutgoingBitrate;
+          if (typeof report.currentRoundTripTime === "number") sample.roundTripTime = report.currentRoundTripTime;
+        }
+      });
+      return sample;
+    } catch {
+      return null;
     }
   }
 

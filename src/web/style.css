@@ -136,6 +136,32 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 @keyframes nudge { 50% { transform: translateX(-50%) scale(1.06); } }
 .debug { margin: 0; padding: 10px; border-radius: 12px; background: #1d1219; color: #9ff0b8; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-x: auto; }
 
+/* Face bubbles: a row under the video, so they never cover the movie */
+.faces { display: flex; justify-content: center; align-items: center; gap: 10px; }
+.faces:empty { display: none; }
+.face {
+  position: relative; display: block; flex: none; width: 72px; height: 72px; padding: 0; border: 2px solid #fff;
+  border-radius: 50%; overflow: hidden; background: #2b1a24; box-shadow: 0 4px 14px rgba(69, 45, 59, 0.25); cursor: pointer;
+  transition: width 0.2s ease, height 0.2s ease;
+}
+.face.big { width: 132px; height: 132px; }
+.face.mine { width: 48px; height: 48px; }
+.face.mine.big { width: 88px; height: 88px; }
+.face video { width: 100%; height: 100%; object-fit: cover; }
+.face.mine video { transform: scaleX(-1); }
+.face small {
+  position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); padding: 0 6px; border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5); color: #fff; font: 600 0.62rem var(--sans); white-space: nowrap;
+}
+/* Big-screen mode: over the movie, top-left */
+body.theatre .faces {
+  position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
+  flex-direction: column; align-items: flex-start; gap: 8px;
+}
+body.theatre .face { width: 96px; height: 96px; border-color: rgba(255, 255, 255, 0.85); }
+body.theatre .face.big { width: min(180px, 40vh); height: min(180px, 40vh); }
+body.theatre .face.mine { width: 56px; height: 56px; }
+
 .theatre-toggle { z-index: 3; }
 .screen-video { object-fit: contain; background: #000; }
 .screen-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #f6dbe6; font-family: var(--serif); font-size: 1.1rem; }
@@ -260,9 +286,9 @@ body.theatre .reactions {
   flex-direction: column; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, 0.35);
 }
 body.theatre .reactions button { width: 40px; height: 40px; border: 0; background: transparent; font-size: 1.3rem; }
-body.theatre .theatre-toggle { right: auto; left: max(8px, env(safe-area-inset-left)); }
+body.theatre .theatre-toggle { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); }
 body.theatre .theatre-chat {
-  position: absolute; left: max(12px, env(safe-area-inset-left)); top: 56px; display: grid; gap: 4px;
+  position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 76px; display: grid; gap: 4px;
   max-width: min(60%, 360px); pointer-events: none;
 }
 body.theatre .theatre-chat p { justify-self: start; padding: 4px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); font-size: 0.85rem; animation: fade 8s forwards; }
@@ -270,7 +296,7 @@ body.theatre .theatre-chat p { justify-self: start; padding: 4px 10px; border-ra
 
 @media (min-width: 760px) {
   .room { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
-  .topbar, .people, .stage, .reactions, .voicebar, .warnings, .readybar, .source { grid-column: 1; }
+  .topbar, .people, .stage, .faces, .reactions, .voicebar, .warnings, .readybar, .source { grid-column: 1; }
   .chat { grid-column: 2; grid-row: 2 / span 5; position: sticky; top: 12px; }
   .chat-list { max-height: 60vh; }
 }

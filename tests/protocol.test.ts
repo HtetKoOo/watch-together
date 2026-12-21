@@ -105,7 +105,9 @@ test("voice call setup messages are validated", () => {
   assert.equal(parseClientMessage(JSON.stringify({ ...offer, to: "x" })), null);
   assert.equal(parseClientMessage(JSON.stringify({ ...offer, data: { kind: "description", description: { type: "rollback", sdp: "" } } })), null);
   assert.equal(parseClientMessage(JSON.stringify({ ...offer, data: { kind: "description", description: { type: "offer", sdp: "x".repeat(12_001) } } })), null);
-  assert.deepEqual(parseClientMessage('{"type":"voice","on":true}'), { type: "voice", on: true, muted: false });
+  assert.deepEqual(parseClientMessage('{"type":"voice","on":true}'), { type: "voice", on: true, muted: false, camera: false });
+  assert.deepEqual(parseClientMessage('{"type":"voice","on":true,"camera":true}'), { type: "voice", on: true, muted: false, camera: true });
+  assert.deepEqual(parseClientMessage('{"type":"voice","on":false,"camera":true}'), { type: "voice", on: false, muted: false, camera: false });
   assert.deepEqual(parseClientMessage('{"type":"ice"}'), { type: "ice" });
 });
 

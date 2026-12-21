@@ -12,6 +12,12 @@ you can chat and send little reactions while you watch.
   person speaks (except on iPhone, where pages can't change the volume).
   Voice goes straight from phone to phone at about 32 kbps, roughly 15 MB an
   hour.
+- **Faces (optional):** on a call, tap **📷 Camera** to show a small round
+  video of your face. It sits under the movie, or over it in big-screen mode,
+  and you can tap a face to make it bigger. It is light on purpose: 320×240
+  at 15 fps, up to 150 kbps (about 65 MB an hour each way). If the connection
+  gets weak, the camera first drops to 8 fps and 70 kbps, then pauses, so the
+  movie and voice stay smooth.
 - **Every device:** it runs in any modern phone or computer browser, with no
   install.
 - **Free to run:** one Cloudflare Worker serves the page as static files, plus
@@ -71,8 +77,12 @@ Phone A ──┐                                  ┌── Phone B
   (`connection.ts`), the file and YouTube players (`players.ts`) and the
   voice call (`voice.ts`).
 
-**Voice:** each pair of people in voice gets one direct WebRTC audio
-connection. The room only passes the short setup messages between them, and
+**Voice and camera:** each pair of people in voice gets one direct WebRTC
+connection, which carries the camera too. Only one side (the one with the
+larger id) starts each connection, so two phones never start at the same
+moment and get stuck. A connection that isn't through in 8 seconds starts
+over on both sides. Turning the camera on the first time adds a video line
+to the connection. After that, on and off only swap the track. The room only passes the short setup messages between them, and
 the audio never goes through it. Some mobile networks block direct
 connections. For those, add a TURN relay (see below). Without one, voice
 still works on most Wi-Fi and many mobile networks.
@@ -171,5 +181,4 @@ that can't connect directly use the relay.
 
 ## Next steps
 
-An optional face bubble that turns off on a weak connection, and a "movies
-we watched" list.
+A "movies we watched" list.
