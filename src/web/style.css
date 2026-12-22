@@ -162,6 +162,14 @@ body.theatre .face { width: 96px; height: 96px; border-color: rgba(255, 255, 255
 body.theatre .face.big { width: min(180px, 40vh); height: min(180px, 40vh); }
 body.theatre .face.mine { width: 56px; height: 56px; }
 
+.fullscreen-tip {
+  position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92%, 380px);
+  display: grid; gap: 8px; padding: 14px 16px; border-radius: 18px; background: var(--paper); color: var(--ink);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); font-size: 0.9rem;
+}
+.fullscreen-tip b { font-family: var(--serif); font-size: 1.05rem; color: var(--wine); }
+.tip-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .theatre-toggle { z-index: 3; }
 .screen-video { object-fit: contain; background: #000; }
 .screen-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #f6dbe6; font-family: var(--serif); font-size: 1.1rem; }

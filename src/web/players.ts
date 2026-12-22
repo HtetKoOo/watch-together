@@ -43,6 +43,8 @@ export interface Player {
   unmute(): void;
   /** Short readout for the ?debug view. */
   debug(): string;
+  /** The phone's own full-screen player (iPhone: the only real full screen in Safari). */
+  nativeFullscreen(): boolean;
   /** Share of frames dropped recently (0..1): this phone is finding the video heavy. */
   dropRate(): number;
   /** Picture size in pixels, once known. */
@@ -147,6 +149,12 @@ export class FilePlayer implements Player {
   private quality = { dropped: 0, total: 0, rate: 0 };
   size() {
     return { width: this.video.videoWidth, height: this.video.videoHeight };
+  }
+  nativeFullscreen() {
+    const video = this.video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+    if (!video.webkitEnterFullscreen) return false;
+    video.webkitEnterFullscreen();
+    return true;
   }
   dropRate() {
     const q = this.video.getVideoPlaybackQuality?.();
@@ -353,6 +361,9 @@ export class YouTubePlayer implements Player {
   }
   size() {
     return { width: 0, height: 0 };
+  }
+  nativeFullscreen() {
+    return false;
   }
   debug() {
     return `youtube state${this.player?.getPlayerState() ?? "-"} ready${this.isReady}`;

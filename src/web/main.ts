@@ -301,6 +301,7 @@ class WatchRoom {
     const theatre = () => {
       const on = !document.body.classList.contains("theatre");
       setTheatre(on);
+      if (on && isAppleMobile && !this.isHomeScreenApp()) this.showIphoneFullscreenTip();
       if (on && this.stage.requestFullscreen && !/iPhone|iPad/.test(navigator.userAgent)) {
         void this.stage.requestFullscreen().catch(() => undefined);
         const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
@@ -440,7 +441,9 @@ class WatchRoom {
       case "members": {
         const before = new Set(this.members.map((member) => member.cid));
         const after = new Set(message.members.map((member) => member.cid));
-        for (const member of message.members) if (!before.has(member.cid) && member.cid !== this.cid) this.showToast(`${member.name} joined ♡`);
+        for (const member of message.members) {
+          if (!before.has(member.cid) && member.cid !== this.cid) this.showToast(this.playback.playing ? `${member.name} joined ♡ and is catching up to you` : `${member.name} joined ♡`);
+        }
         for (const member of this.members) if (!after.has(member.cid) && member.cid !== this.cid) this.showToast(`${member.name} left`);
         this.members = message.members;
         this.voice.sync(message.members);
@@ -462,7 +465,6 @@ class WatchRoom {
         break;
       case "error":
         if (message.code === "slow-down") this.showToast("Slow down a little ♡");
-        if (message.code === "need-partner") this.showToast("Watching is for two ♡ Wait for your person to join.");
         break;
     }
     this.render();
@@ -480,7 +482,7 @@ class WatchRoom {
       this.picking = next.mode === "none";
     }
     if (announce && next.reason === "left" && previous.playing && !next.playing) {
-      this.showToast("⏸ Paused — your person left. Press ▶ together when you're both back.");
+      this.showToast("⏸ Your person left, so it paused. Press ▶ to keep watching.");
     } else if (announce && next.byCid && next.byCid !== this.cid) {
       const who = next.by ?? "Someone";
       if (newSource) this.showToast(next.mode === "youtube" ? `${who} picked a YouTube video` : `${who} picked “${next.title}”`);
@@ -605,12 +607,13 @@ class WatchRoom {
       return;
     }
     if (fromTap) void this.unlockFromTap();
-    if (this.others().length === 0) {
-      this.showToast("Watching is for two ♡ Wait for your person to join.");
-      return;
-    }
     if (this.ended()) {
       this.sendControl("seek", 0);
+      return;
+    }
+    // Alone in the room: just play. Your person can join any time and lands on the same moment.
+    if (this.others().length === 0) {
+      this.sendControl("play", player.time());
       return;
     }
     if (isFresh(state)) {
@@ -757,6 +760,41 @@ class WatchRoom {
       // there is the visible "skip"); the next start lines everyone up behind the countdown.
       if (Math.abs(player.time() - state.position) > 1) move(() => player.seek(state.position));
     }
+  }
+
+  /** Opened from the Home Screen as its own app (no Safari bars). */
+  private isHomeScreenApp() {
+    return (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+  }
+
+  /**
+   * Safari on iPhone can't make a page full screen; only its own video player can.
+   * Big-screen mode fills the page, and this explains the two ways to lose the bars.
+   */
+  private showIphoneFullscreenTip() {
+    if (store.get("wt:iphone-fullscreen-tip") === "1") return;
+    const close = () => {
+      store.set("wt:iphone-fullscreen-tip", "1");
+      tip.remove();
+    };
+    const native = () => {
+      close();
+      if (!this.player?.nativeFullscreen()) this.showToast("The phone's own player works for movie files, not YouTube.");
+    };
+    const tip = h(
+      "div",
+      { class: "fullscreen-tip", role: "dialog", "aria-label": "Full screen on iPhone" },
+      h("b", {}, "Real full screen on iPhone"),
+      h("p", {}, "Safari keeps its bars on web pages. To hide them, add Watch Together to your Home Screen: Share ⬆️ → Add to Home Screen, then open it from the new icon."),
+      h("p", {}, "Or use the phone's own player for this movie (sync keeps working, but chat, faces and reactions hide until you close it)."),
+      h(
+        "div",
+        { class: "tip-actions" },
+        this.player?.kind === "file" ? h("button", { class: "button small", type: "button", onclick: native }, "Phone's own player") : null,
+        h("button", { class: "button light small", type: "button", onclick: close }, "Got it"),
+      ),
+    );
+    this.stage.append(tip);
   }
 
   private note(text: string) {
@@ -1024,12 +1062,11 @@ class WatchRoom {
     if (state.playing) {
       label = "⏸";
       name = "Pause for both of you";
-    } else if (others.length === 0) {
-      disabled = true;
-      name = "Waiting for your person";
     } else if (this.ended()) {
       label = "↺";
       name = "Watch again from the start";
+    } else if (others.length === 0) {
+      name = "Play (just you for now)";
     } else if (isFresh(state)) {
       label = me?.ready ? "✓" : "▶";
       name = me?.ready ? "You're ready. Tap to undo" : "I'm ready";
@@ -1057,13 +1094,16 @@ class WatchRoom {
       this.readyBar.replaceChildren(h("p", {}, remaining > 0 ? "Starting together…" : "Watching together ♡"), changeMovie);
       return;
     }
-    if (others.length === 0) {
-      const text = this.isDuo ? "Waiting for your person to open Watch together…" : "Waiting for your person… tap Invite to send the link.";
-      this.readyBar.replaceChildren(h("p", {}, text), changeMovie);
-      return;
-    }
     if (this.ended()) {
       this.readyBar.replaceChildren(h("p", { class: "the-end" }, "The end ♡"), big("↺ Watch again"), h("button", { class: "button light", type: "button", onclick: () => this.openPicker() }, "Pick another movie"));
+      return;
+    }
+    if (others.length === 0) {
+      const join = this.isDuo ? "When your person opens Watch together" : "When your person joins with the link";
+      const text = state.reason === "left"
+        ? `Your person left, so it paused at ${formatClock(state.position)}. Keep watching, or wait for them. ${join}, they land on the same moment.`
+        : `Just you for now. ${join}, they land on the same moment.`;
+      this.readyBar.replaceChildren(h("p", {}, text), big(isFresh(state) ? "▶ Start watching" : "▶ Keep watching"), changeMovie);
       return;
     }
     if (isFresh(state)) {

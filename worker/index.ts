@@ -126,8 +126,6 @@ export class Room extends DurableObject<Env> {
       case "control": {
         const state = await this.state();
         if (state.mode === "none") return;
-        // Watching is for two: nobody plays alone in a room.
-        if (message.action === "play" && this.members().length < 2) return this.send(ws, { type: "error", code: "need-partner" });
         const next: Playback = {
           ...state,
           rev: state.rev + 1,

@@ -31,14 +31,21 @@ you can chat and send little reactions while you watch.
 - **Play again:** anyone can press ▶. Everyone gets a short 2-1, then it
   continues together.
 - **Jumping:** the time bar and the ±10 s buttons move everyone.
-- **Watching is for two:** nobody can play alone. If someone leaves or loses
-  the connection, the movie pauses where it is.
+- **Alone is fine too:** with nobody else in the room, ▶ just plays. When
+  your person joins, they land on the same moment. If someone leaves or
+  loses the connection, the movie pauses (so they don't miss anything), and
+  the other person can tap **▶ Keep watching**.
 - **The end:** "The end ♡" offers *Watch again* (back to Ready) or *Pick
   another movie*. If you come back to a room later, you can continue the
   last movie where you stopped, or pick something new.
 - **iPhone and Safari:** a browser may refuse to start a video with sound
   unless the person tapped. Then the movie starts **muted, still in sync**,
   with a "🔇 Tap for sound" button. One tap anywhere turns the sound on.
+- **Full screen:** on Android and computers, ⛶ goes truly full screen. On
+  iPhone, Safari can't make a web page full screen (only its own video
+  player). ⛶ fills the page and explains the two ways to lose Safari's bars:
+  add Watch Together to the Home Screen (it then opens as its own app,
+  without bars), or use the phone's own player for a movie file.
 - **iPhone Safari:** Safari stutters whenever a video's speed changes, so on
   iPhone the app never changes speed. It lines up behind each countdown, and
   if a gap over 0.4 s lasts 3 s, it fixes it with one small jump (at most

@@ -98,7 +98,7 @@ export type ServerMessage =
   | { type: "react"; id: string; cid: string; name: string; emoji: Reaction }
   | { type: "signal"; from: string; data: SignalData }
   | { type: "ice"; iceServers: IceServer[] }
-  | { type: "error"; code: "bad-message" | "full" | "slow-down" | "join-first" | "need-partner" };
+  | { type: "error"; code: "bad-message" | "full" | "slow-down" | "join-first" };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

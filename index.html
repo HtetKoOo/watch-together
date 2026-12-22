@@ -7,6 +7,15 @@
     <meta name="description" content="Watch a movie together from far away. Synced play and pause, chat and reactions, light on data." />
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- Added to the Home Screen, it opens as its own app with no browser bars: the only
+         way to get real full screen on iPhone. No start_url, so it reopens the room it was
+         added from. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Watch ♡" />
     <title>Watch Together ♡</title>
   </head>
   <body>
