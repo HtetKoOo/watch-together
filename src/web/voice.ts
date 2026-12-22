@@ -148,6 +148,11 @@ export class VoiceCall {
     this.options.onChange();
   }
 
+  /** Each person's voice, for the volume mixer. */
+  audioOutputs() {
+    return [...this.peers.values()].flatMap((peer) => (peer.audioStream ? [{ element: peer.audio, stream: peer.audioStream }] : []));
+  }
+
   /** Their face, once it arrives. */
   remoteVideo(cid: string) {
     return this.peers.get(cid)?.video ?? null;
@@ -361,7 +366,8 @@ class Peer {
   video: MediaStream | null = null;
   private videoSender: RTCRtpSender | null = null;
   private readonly pc: RTCPeerConnection;
-  private readonly audio: HTMLAudioElement;
+  readonly audio: HTMLAudioElement;
+  audioStream: MediaStream | null = null;
   private makingOffer = false;
   private ignoreOffer = false;
   private readonly createdAt = performance.now();
@@ -404,6 +410,7 @@ class Peer {
         return;
       }
       const stream = streams[0] ?? new MediaStream([track]);
+      this.audioStream = new MediaStream([track]);
       this.audio.srcObject = stream;
       void this.audio.play().catch(() => undefined);
     };

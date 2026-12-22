@@ -31,8 +31,6 @@ export interface Player {
   seek(seconds: number): void;
   setRate(rate: number): void;
   rate(): number;
-  /** Turn the movie down while someone talks on the voice call, then back up. */
-  duck(on: boolean): void;
   /** Call from a tap, so later automatic play is allowed (Safari and iPhone). */
   unlock(): Promise<void>;
   /** YouTube on iPhone only starts from a tap inside its own frame. */
@@ -69,6 +67,10 @@ export class FilePlayer implements Player {
   readonly canAdjustRate: boolean;
   private readonly video: HTMLVideoElement;
   private readonly url: string;
+  /** For the volume mixer. */
+  get element() {
+    return this.video;
+  }
 
   constructor(mount: HTMLElement, file: File, events: PlayerEvents, plain = false) {
     this.canAdjustRate = !isAppleMobile && !plain;
@@ -182,17 +184,6 @@ export class FilePlayer implements Player {
   }
   rate() {
     return this.video.playbackRate;
-  }
-  private ducked: number | null = null;
-  duck(on: boolean) {
-    // iPhone ignores volume changes from a page; elsewhere this lowers the movie under voices.
-    if (on && this.ducked === null) {
-      this.ducked = this.video.volume;
-      this.video.volume = this.ducked * 0.35;
-    } else if (!on && this.ducked !== null) {
-      this.video.volume = this.ducked;
-      this.ducked = null;
-    }
   }
   private unlocked = false;
   async unlock() {
@@ -321,6 +312,7 @@ export class YouTubePlayer implements Player {
           events: {
             onReady: () => {
               this.isReady = true;
+              this.player?.setVolume(Math.round(this.volume * 100));
               const duration = this.player?.getDuration();
               events.onReady(duration && duration > 0 ? duration : null);
             },
@@ -381,19 +373,14 @@ export class YouTubePlayer implements Player {
   rate() {
     return 1;
   }
+  private volume = 1;
+  /** 0..1. YouTube's own volume (iPhone ignores it; the side buttons still work there). */
+  setVolume(volume: number) {
+    this.volume = volume;
+    if (this.isReady) this.player?.setVolume(Math.round(volume * 100));
+  }
   setRate() {
     // YouTube changes speed in steps, which is noticeable, so drift is fixed by seeking.
-  }
-  private ducked: number | null = null;
-  duck(on: boolean) {
-    if (!this.player || !this.isReady) return;
-    if (on && this.ducked === null) {
-      this.ducked = this.player.getVolume();
-      this.player.setVolume(Math.round(this.ducked * 0.35));
-    } else if (!on && this.ducked !== null) {
-      this.player.setVolume(this.ducked);
-      this.ducked = null;
-    }
   }
   async unlock() {
     // Starting YouTube from inside a tap is the best a page can do; on iPhone the

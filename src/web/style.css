@@ -170,6 +170,19 @@ body.theatre .face.mine { width: 56px; height: 56px; }
 .fullscreen-tip b { font-family: var(--serif); font-size: 1.05rem; color: var(--wine); }
 .tip-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+/* Volume: movie and voices, set apart */
+.mixer {
+  position: absolute; z-index: 4; right: 10px; bottom: 64px; width: min(280px, calc(100% - 20px));
+  display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: rgba(23, 12, 19, 0.92); color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.mixer-row { display: grid; grid-template-columns: 78px 1fr 40px; align-items: center; gap: 8px; font-size: 0.85rem; }
+.mixer-row input { width: 100%; accent-color: #f2a9c4; }
+.mixer-value { text-align: right; font-variant-numeric: tabular-nums; color: #f6dbe6; }
+.mixer-note { font-size: 0.78rem; color: #e9cbd8; }
+.mixer .link { justify-self: end; color: #f2a9c4; }
+.stage.idle .mixer { display: none; }
+
 .theatre-toggle { z-index: 3; }
 .screen-video { object-fit: contain; background: #000; }
 .screen-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #f6dbe6; font-family: var(--serif); font-size: 1.1rem; }

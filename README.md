@@ -12,6 +12,12 @@ you can chat and send little reactions while you watch.
   person speaks (except on iPhone, where pages can't change the volume).
   Voice goes straight from phone to phone at about 32 kbps, roughly 15 MB an
   hour.
+- **Two volumes:** 🔊 in the controls opens two sliders, **🎬 Movie** and
+  **🎙 Voices**, so you can hear each other over a loud scene or turn the
+  movie up. They are remembered on this device. While the other person
+  talks, the movie dips to 35% of its level. On iPhone, Safari won't let a
+  page change a video's volume, so the sound goes through Web Audio once you
+  move a slider. The side buttons still change both together there.
 - **Faces (optional):** on a call, tap **📷 Camera** to show a small round
   video of your face. It sits under the movie, or over it in big-screen mode,
   and you can tap a face to make it bigger. It is light on purpose: 320×240
@@ -81,8 +87,9 @@ Phone A ──┐                                  ┌── Phone B
   chat lines. It uses WebSocket hibernation, so a quiet room costs nothing.
   Rooms delete themselves 30 days after their last visit.
 - `src/web/`: the page (`main.ts`), the auto-reconnecting socket
-  (`connection.ts`), the file and YouTube players (`players.ts`) and the
-  voice call (`voice.ts`).
+  (`connection.ts`), the file and YouTube players (`players.ts`), the
+  voice and camera call (`voice.ts`, `camera-quality.ts`) and the two
+  volumes (`audio-mixer.ts`).
 
 **Voice and camera:** each pair of people in voice gets one direct WebRTC
 connection, which carries the camera too. Only one side (the one with the

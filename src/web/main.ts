@@ -25,6 +25,7 @@ import {
 import { RoomConnection, type ConnectionStatus } from "./connection";
 import { FilePlayer, YouTubePlayer, isAppleMobile, type Player, type PlayerEvents } from "./players";
 import { VoiceCall } from "./voice";
+import { AudioMixer, canSetElementVolume } from "./audio-mixer";
 
 // ------------------------------------------------------------------ helpers
 
@@ -169,6 +170,9 @@ function askName(done: (name: string) => void) {
 class WatchRoom {
   private readonly connection: RoomConnection;
   private readonly voice: VoiceCall;
+  private readonly mixer = new AudioMixer();
+  private readonly mixerPanel = h("div", { class: "mixer", hidden: true, role: "group", "aria-label": "Volume" });
+  private readonly volumeButton = h("button", { class: "ctl", type: "button", "aria-label": "Movie and voice volume" }, "🔊");
   private readonly voiceBar = h("section", { class: "voicebar", "aria-live": "polite" });
   private readonly micToggle = h("button", { class: "mic-toggle", type: "button", hidden: true });
   private status: ConnectionStatus = "connecting";
@@ -254,7 +258,9 @@ class WatchRoom {
       me: cid,
       send: (message) => this.connection.send(message),
       onChange: () => {
-        this.player?.duck(this.voice.othersSpeaking());
+        // The movie turns down while the other person talks; each voice gets the call volume.
+        this.mixer.duck(this.voice.othersSpeaking());
+        this.mixer.setCalls(this.voice.audioOutputs());
         this.render();
       },
     });
@@ -331,7 +337,12 @@ class WatchRoom {
       this.seekBar,
       h("button", { class: "ctl", type: "button", "aria-label": "Forward 10 seconds", onclick: () => this.seekBy(10) }, "10↻"),
       this.timeLabel,
+      this.volumeButton,
     );
+    this.volumeButton.addEventListener("click", () => {
+      this.mixerPanel.hidden = !this.mixerPanel.hidden;
+      if (!this.mixerPanel.hidden) this.renderMixer();
+    });
     // In big-screen mode the controls fade while playing; any touch brings them back.
     const wake = () => {
       this.stage.classList.remove("idle");
@@ -343,6 +354,7 @@ class WatchRoom {
     // Any tap on the page counts as permission to play with sound (Safari, iPhone):
     // use it to turn sound back on after a muted start, and to unlock the video early.
     const anyTap = () => {
+      this.mixer.unlock();
       const player = this.player;
       if (!player) return;
       if (player.autoMuted) {
@@ -374,6 +386,7 @@ class WatchRoom {
       this.countdown,
       this.floaters,
       this.toast,
+      this.mixerPanel,
       this.tapOverlay,
       this.soundButton,
       this.theatreChat,
@@ -569,12 +582,20 @@ class WatchRoom {
     if (key === this.playerKey) return;
     this.player?.destroy();
     this.player = null;
+    this.mixer.setMovie(null);
     this.playerKey = key;
     this.needsTap = false;
     this.mediaDuration = null;
     if (!key) return;
-    if (key.startsWith("yt:")) this.player = new YouTubePlayer(this.screen, state.youtubeId!, this.playerEvents());
-    else this.player = new FilePlayer(this.screen, file!, this.playerEvents(), this.plainOn);
+    if (key.startsWith("yt:")) {
+      const youtube = new YouTubePlayer(this.screen, state.youtubeId!, this.playerEvents());
+      this.player = youtube;
+      this.mixer.setMovie({ youtube });
+    } else {
+      const video = new FilePlayer(this.screen, file!, this.playerEvents(), this.plainOn);
+      this.player = video;
+      this.mixer.setMovie({ element: video.element });
+    }
   }
 
   private others() {
@@ -819,6 +840,28 @@ class WatchRoom {
       `     speed changes ${this.stats.rateChanges} · jumps ${this.stats.jumps}`,
       ...this.debugLog,
     ].join("\n");
+  }
+
+  /** Two sliders: the movie, and (when on a call) everyone's voices. */
+  private renderMixer() {
+    const slider = (kind: "movie" | "call", label: string) => {
+      const value = Math.round(this.mixer.volumes[kind] * 100);
+      const output = h("span", { class: "mixer-value" }, `${value}%`);
+      const input = h("input", { type: "range", min: "0", max: "100", step: "5", value: String(value), "aria-label": label }) as HTMLInputElement;
+      input.addEventListener("pointerdown", () => this.mixer.unlock());
+      input.addEventListener("input", () => {
+        this.mixer.unlock();
+        this.mixer.set(kind, Number(input.value) / 100);
+        output.textContent = `${input.value}%`;
+      });
+      return h("label", { class: "mixer-row" }, h("span", {}, label), input, output);
+    };
+    this.mixerPanel.replaceChildren(...present(
+      slider("movie", "🎬 Movie"),
+      this.voice.active ? slider("call", "🎙 Voices") : h("p", { class: "mixer-note" }, "Join voice to set the call volume too."),
+      canSetElementVolume() ? null : h("p", { class: "mixer-note" }, "The phone's side buttons change both together. These set the balance."),
+      h("button", { class: "link", type: "button", onclick: () => { this.mixerPanel.hidden = true; } }, "Done"),
+    ));
   }
 
   private updateTimeline() {
