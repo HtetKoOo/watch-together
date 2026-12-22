@@ -183,6 +183,22 @@ body.theatre .face.mine { width: 56px; height: 56px; }
 .mixer .link { justify-self: end; color: #f2a9c4; }
 .stage.idle .mixer { display: none; }
 
+.ctl-speed { min-width: 44px; font-variant-numeric: tabular-nums; }
+.ctl-speed.on { background: #f2a9c4; color: var(--night); }
+.speed-menu {
+  position: absolute; z-index: 4; right: 10px; bottom: 64px; display: grid; gap: 8px; padding: 12px 14px;
+  border-radius: 16px; background: rgba(23, 12, 19, 0.92); color: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.speed-menu p { font-size: 0.8rem; color: #e9cbd8; }
+.speed-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.speed-options button {
+  min-width: 64px; height: 38px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14);
+  color: #fff; font: 700 0.85rem var(--sans); cursor: pointer;
+}
+.speed-options button.on { background: #f2a9c4; color: var(--night); }
+.stage.idle .speed-menu { display: none; }
+@media (max-width: 420px) { .ctl-speed { min-width: 40px; padding: 0 6px; } }
+
 .theatre-toggle { z-index: 3; }
 .screen-video { object-fit: contain; background: #000; }
 .screen-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #f6dbe6; font-family: var(--serif); font-size: 1.1rem; }

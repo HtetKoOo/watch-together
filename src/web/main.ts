@@ -14,6 +14,8 @@ import {
   isFresh,
   RESUME_MS,
   SEEK_RESUME_MS,
+  SPEEDS,
+  type Speed,
   parseYouTubeId,
   syncCorrection,
   type ChatMessage,
@@ -173,6 +175,8 @@ class WatchRoom {
   private readonly mixer = new AudioMixer();
   private readonly mixerPanel = h("div", { class: "mixer", hidden: true, role: "group", "aria-label": "Volume" });
   private readonly volumeButton = h("button", { class: "ctl", type: "button", "aria-label": "Movie and voice volume" }, "🔊");
+  private readonly speedButton = h("button", { class: "ctl ctl-speed", type: "button", "aria-label": "Speed for both of you" }, "1×");
+  private readonly speedMenu = h("div", { class: "speed-menu", hidden: true, role: "group", "aria-label": "Speed" });
   private readonly voiceBar = h("section", { class: "voicebar", "aria-live": "polite" });
   private readonly micToggle = h("button", { class: "mic-toggle", type: "button", hidden: true });
   private status: ConnectionStatus = "connecting";
@@ -337,8 +341,14 @@ class WatchRoom {
       this.seekBar,
       h("button", { class: "ctl", type: "button", "aria-label": "Forward 10 seconds", onclick: () => this.seekBy(10) }, "10↻"),
       this.timeLabel,
+      this.speedButton,
       this.volumeButton,
     );
+    this.speedButton.addEventListener("click", () => {
+      this.speedMenu.hidden = !this.speedMenu.hidden;
+      this.mixerPanel.hidden = true;
+      if (!this.speedMenu.hidden) this.renderSpeedMenu();
+    });
     this.volumeButton.addEventListener("click", () => {
       this.mixerPanel.hidden = !this.mixerPanel.hidden;
       if (!this.mixerPanel.hidden) this.renderMixer();
@@ -387,6 +397,7 @@ class WatchRoom {
       this.floaters,
       this.toast,
       this.mixerPanel,
+      this.speedMenu,
       this.tapOverlay,
       this.soundButton,
       this.theatreChat,
@@ -500,6 +511,7 @@ class WatchRoom {
       const who = next.by ?? "Someone";
       if (newSource) this.showToast(next.mode === "youtube" ? `${who} picked a YouTube video` : `${who} picked “${next.title}”`);
       else if (next.playing && !previous.playing) this.showToast(`▶ ${who} pressed play`);
+      else if ((next.speed ?? 1) !== (previous.speed ?? 1)) this.showToast(`${who} set the speed to ${(next.speed ?? 1) === 1 ? "normal" : `${next.speed}×`}`);
       else if (!next.playing && previous.playing) this.showToast(`⏸ ${who} paused at ${formatClock(next.position)}`);
       else if (Math.abs(next.position - expectedPosition(previous, this.connection.serverNow())) > 2) this.showToast(`⏩ ${who} jumped to ${formatClock(next.position)}`);
     }
@@ -522,6 +534,44 @@ class WatchRoom {
     };
     if (!this.connection.send({ type: "control", action, position })) this.showToast("Reconnecting… your partner will catch up.");
     this.render();
+  }
+
+  /** Speed is shared: both phones play at the same speed, or they would drift apart. */
+  private setSpeed(speed: Speed) {
+    const state = this.playback;
+    if (!this.player || state.mode === "none" || (state.speed ?? 1) === speed) return;
+    const now = this.connection.serverNow();
+    const counting = state.playing && state.at > now;
+    this.playback = { ...state, position: counting ? state.position : expectedPosition(state, now), at: counting ? state.at : now, speed, by: this.name, byCid: this.cid };
+    if (!this.connection.send({ type: "speed", speed })) this.showToast("Reconnecting… try again in a moment.");
+    this.tick();
+    this.render();
+  }
+
+  private renderSpeedMenu() {
+    const current = this.playback.speed ?? 1;
+    this.speedMenu.replaceChildren(
+      h("p", {}, "Speed for both of you"),
+      h(
+        "div",
+        { class: "speed-options" },
+        ...SPEEDS.map((speed) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: speed === current ? "on" : "",
+              "aria-pressed": speed === current ? "true" : "false",
+              onclick: () => {
+                this.speedMenu.hidden = true;
+                this.setSpeed(speed);
+              },
+            },
+            speed === 1 ? "Normal" : `${speed}×`,
+          ),
+        ),
+      ),
+    );
   }
 
   private react(emoji: Reaction) {
@@ -692,9 +742,10 @@ class WatchRoom {
       // Behind the countdown, line up precisely, so the start itself needs no correction.
       // Starting takes this phone a moment, so line up a touch ahead to land on time.
       if (!player.paused()) move(() => player.pause());
-      const target = state.position + player.startDelay;
+      const speed = state.speed ?? 1;
+      const target = state.position + player.startDelay * speed;
       if (Math.abs(player.time() - target) > 0.06) move(() => player.seek(target));
-      player.setRate(1);
+      player.setRate(speed);
       this.correcting = false;
       window.clearTimeout(this.countdownTimer);
       this.countdownTimer = window.setTimeout(() => this.tick(), remaining + 5);
@@ -740,17 +791,20 @@ class WatchRoom {
       if (player.buffering() || clock < this.settleUntil) return;
       const struggling = player.dropRate() > 0.1;
       const fix = syncCorrection(player.time(), expected, player.canAdjustRate, this.correcting, struggling);
+      const speed = state.speed ?? 1;
       if (fix.kind === "seek") {
         this.stats.jumps++;
         this.note(`jump ${((player.time() - expected) * 1000).toFixed(0)}ms`);
         this.correcting = false;
-        player.setRate(1);
+        player.setRate(speed);
         move(() => player.seek(fix.to + player.startDelay / 2), 1500);
         return;
       }
       // No speed changes here (iPhone, YouTube): a gap over 0.4 s that stays for 3 s gets
       // one small jump, at most every 10 s. Rarer than tiny speed changes, and less stutter.
       if (!player.canAdjustRate) {
+        // These players never nudge their speed, but they do follow the room's speed.
+        if (player.rate() !== speed) player.setRate(speed);
         const gap = Math.abs(player.time() - expected);
         if (gap < 0.4) this.gapSince = 0;
         else if (!this.gapSince) this.gapSince = clock;
@@ -764,9 +818,10 @@ class WatchRoom {
         return;
       }
       this.correcting = fix.kind === "rate";
-      const rate = fix.kind === "rate" ? fix.rate : 1;
+      // Small nudges around the room's speed, never instead of it.
+      const rate = fix.kind === "rate" ? Math.round(fix.rate * speed * 1000) / 1000 : speed;
       // Change speed at most once a second; frequent changes can make phones stutter.
-      if (player.kind === "file" && player.rate() !== rate && (rate === 1 || clock - this.rateChangedAt > 1000)) {
+      if (player.kind === "file" && player.rate() !== rate && (rate === speed || clock - this.rateChangedAt > 1000)) {
         this.rateChangedAt = clock;
         this.stats.rateChanges++;
         player.setRate(rate);
@@ -775,7 +830,7 @@ class WatchRoom {
       this.wantedPlayAt = 0;
       this.endSent = false;
       this.correcting = false;
-      player.setRate(1);
+      player.setRate(state.speed ?? 1);
       if (!player.paused()) move(() => player.pause());
       // A pause lands a fraction apart on each phone. Leave small gaps alone (a jump
       // there is the visible "skip"); the next start lines everyone up behind the countdown.
@@ -946,6 +1001,10 @@ class WatchRoom {
 
     // YouTube needs its own frame tapped, so it gets a note instead of this layer.
     this.renderFaces(others);
+    const speed = this.playback.speed ?? 1;
+    this.speedButton.textContent = `${speed}×`;
+    this.speedButton.classList.toggle("on", speed !== 1);
+    (this.speedButton as HTMLButtonElement).disabled = !this.player || this.playback.mode === "none";
     this.tapOverlay.hidden = !this.needsTap || this.player?.kind === "youtube";
     this.soundButton.hidden = !this.player?.autoMuted;
     this.renderVoice(others);

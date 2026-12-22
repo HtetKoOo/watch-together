@@ -1,6 +1,10 @@
 // Shared by the browser app and the Cloudflare Worker.
 // Everything that arrives over the socket is checked here before it is used.
 
+/** Speeds everyone can pick (YouTube supports exactly these too). */
+export const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+export type Speed = (typeof SPEEDS)[number];
+
 export const REACTIONS = ["❤️", "😂", "😱", "😭", "🥰", "🍿"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
@@ -47,6 +51,8 @@ export type Playback = {
   reason: "left" | null;
   /** This movie has started playing at least once (until it's rewound to the start). */
   started: boolean;
+  /** Playback speed for everyone in the room. */
+  speed: Speed;
 };
 
 export const emptyPlayback: Playback = {
@@ -62,6 +68,7 @@ export const emptyPlayback: Playback = {
   byCid: null,
   reason: null,
   started: false,
+  speed: 1,
 };
 
 export type Member = { cid: string; name: string; ready: boolean; duration: number | null; voice: boolean; muted: boolean; camera: boolean };
@@ -85,6 +92,7 @@ export type ClientMessage =
   | { type: "ready"; ready: boolean; duration: number | null }
   | { type: "chat"; text: string }
   | { type: "react"; emoji: Reaction }
+  | { type: "speed"; speed: Speed }
   | { type: "voice"; on: boolean; muted: boolean; camera: boolean }
   | { type: "signal"; to: string; data: SignalData }
   | { type: "ice" };
@@ -153,6 +161,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case "react":
       return REACTIONS.includes(data.emoji as Reaction) ? { type: "react", emoji: data.emoji as Reaction } : null;
+    case "speed":
+      return SPEEDS.includes(data.speed as Speed) ? { type: "speed", speed: data.speed as Speed } : null;
     case "voice":
       return typeof data.on === "boolean" ? { type: "voice", on: data.on, muted: data.muted === true, camera: data.on && data.camera === true } : null;
     case "ice":
@@ -196,7 +206,8 @@ export function isFresh(state: Playback) {
 /** Where the movie should be right now, in seconds. */
 export function expectedPosition(state: Playback, serverNow: number) {
   if (!state.playing || serverNow <= state.at) return state.position;
-  const position = state.position + (serverNow - state.at) / 1000;
+  // Rooms saved before speeds existed have no speed: that's normal speed.
+  const position = state.position + ((serverNow - state.at) / 1000) * (state.speed ?? 1);
   return state.duration ? Math.min(position, state.duration) : position;
 }
 

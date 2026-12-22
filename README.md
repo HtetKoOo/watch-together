@@ -37,6 +37,9 @@ you can chat and send little reactions while you watch.
 - **Play again:** anyone can press ▶. Everyone gets a short 2-1, then it
   continues together.
 - **Jumping:** the time bar and the ±10 s buttons move everyone.
+- **Speed:** the **1×** button sets the speed for both of you (0.75× to 2×).
+  It has to be shared: two phones at different speeds would drift apart at
+  once. The other person sees "Min set the speed to 1.5×".
 - **Alone is fine too:** with nobody else in the room, ▶ just plays. When
   your person joins, they land on the same moment. If someone leaves or
   loses the connection, the movie pauses (so they don't miss anything), and

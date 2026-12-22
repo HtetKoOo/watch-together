@@ -117,3 +117,14 @@ test("a movie needs everyone ready only before it has started", () => {
   assert.equal(isFresh({ ...emptyPlayback, position: 0, started: false }), true);
   assert.equal(isFresh({ ...emptyPlayback, playing: true, started: true }), false);
 });
+
+test("the room's speed moves the shared clock faster or slower", () => {
+  const fast = { ...emptyPlayback, mode: "file" as const, playing: true, position: 100, at: 10_000, speed: 1.5 as const };
+  assert.equal(expectedPosition(fast, 12_000), 103);
+  const old = { ...emptyPlayback, mode: "file" as const, playing: true, position: 100, at: 10_000 } as Playback;
+  delete (old as Partial<Playback>).speed;
+  assert.equal(expectedPosition(old, 12_000), 102);
+  assert.deepEqual(parseClientMessage('{"type":"speed","speed":1.5}'), { type: "speed", speed: 1.5 });
+  assert.equal(parseClientMessage('{"type":"speed","speed":3}'), null);
+  assert.equal(parseClientMessage('{"type":"speed","speed":"2"}'), null);
+});

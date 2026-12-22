@@ -184,6 +184,25 @@ export class Room extends DurableObject<Env> {
       }
       case "react":
         return this.broadcast({ type: "react", id: crypto.randomUUID(), cid: me.cid, name: me.name, emoji: message.emoji });
+      case "speed": {
+        const state = await this.state();
+        if (state.mode === "none" || (state.speed ?? 1) === message.speed) return;
+        // Carry on from exactly where the movie is now, at the new speed. During a
+        // countdown, keep the countdown.
+        const counting = state.playing && state.at > now;
+        const next: Playback = {
+          ...state,
+          rev: state.rev + 1,
+          position: counting ? state.position : expectedPosition(state, now),
+          at: counting ? state.at : now,
+          speed: message.speed,
+          by: me.name,
+          byCid: me.cid,
+          reason: null,
+        };
+        await this.saveState(next);
+        return this.broadcast({ type: "state", state: next });
+      }
       case "voice":
         this.patch(ws, { voice: message.on, muted: message.on && message.muted, camera: message.camera });
         return this.broadcast({ type: "members", members: this.members() });

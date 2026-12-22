@@ -225,6 +225,7 @@ type YTPlayer = {
   getPlayerState(): number;
   getVolume(): number;
   setVolume(volume: number): void;
+  setPlaybackRate(rate: number): void;
   destroy(): void;
 };
 type YTNamespace = {
@@ -370,8 +371,9 @@ export class YouTubePlayer implements Player {
   seek(seconds: number) {
     this.player?.seekTo(Math.max(0, seconds), true);
   }
+  private speed = 1;
   rate() {
-    return 1;
+    return this.speed;
   }
   private volume = 1;
   /** 0..1. YouTube's own volume (iPhone ignores it; the side buttons still work there). */
@@ -379,8 +381,11 @@ export class YouTubePlayer implements Player {
     this.volume = volume;
     if (this.isReady) this.player?.setVolume(Math.round(volume * 100));
   }
-  setRate() {
-    // YouTube changes speed in steps, which is noticeable, so drift is fixed by seeking.
+  /** Only the room's chosen speed comes here: YouTube drift is fixed by jumping, never by speed. */
+  setRate(rate: number) {
+    if (rate === this.speed || !this.isReady) return;
+    this.speed = rate;
+    this.player?.setPlaybackRate(rate);
   }
   async unlock() {
     // Starting YouTube from inside a tap is the best a page can do; on iPhone the
