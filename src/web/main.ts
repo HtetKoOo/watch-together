@@ -1,6 +1,7 @@
 import "./style.css";
 import {
   REACTIONS,
+  LOVE_REACTIONS,
   ROOM_ID,
   CHAT_MAX,
   NAME_MAX,
@@ -395,11 +396,13 @@ class WatchRoom {
       this.render();
     });
 
+    const reactionButton = (emoji: Reaction) => h("button", { type: "button", "aria-label": `Send ${emoji}`, onclick: () => this.react(emoji) }, emoji);
+    // One row under the movie; in big-screen mode, a column down each side.
     this.reactions = h(
       "div",
       { class: "reactions", role: "group", "aria-label": "Send a reaction" },
-      ...REACTIONS.map((emoji) => h("button", { type: "button", "aria-label": `Send ${emoji}`, onclick: () => this.react(emoji) }, emoji)),
-      this.micToggle,
+      h("div", { class: "reaction-group left" }, ...REACTIONS.slice(0, LOVE_REACTIONS).map(reactionButton)),
+      h("div", { class: "reaction-group right" }, ...REACTIONS.slice(LOVE_REACTIONS).map(reactionButton), this.micToggle),
     );
     this.micToggle.addEventListener("click", () => this.voice.toggleMute());
 

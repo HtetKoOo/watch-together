@@ -112,11 +112,11 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 .voicebar .hint { flex-basis: 100%; padding: 6px 10px; border-radius: 10px; background: var(--rose); font-size: 0.8rem; }
 
 /* The row under the movie: everything small, so the movie gets the space */
-.dock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.dock { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .dock .reactions { flex: none; }
 /* Phones: one swipeable row of reactions instead of wrapping onto two lines */
 @media (max-width: 899px) {
-  .dock .reactions { flex: 1 1 100%; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .dock .reactions { flex: 1 1 100%; min-width: 0; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .dock .reactions::-webkit-scrollbar { display: none; }
   .dock .reactions button { flex: none; }
 }
@@ -173,7 +173,8 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 }
 /* Big-screen mode: over the movie, top-left */
 body.theatre .faces {
-  position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
+  /* Just right of the left reaction column */
+  position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: calc(max(8px, env(safe-area-inset-left)) + 56px);
   flex-direction: column; align-items: flex-start; gap: 8px;
 }
 body.theatre .face { width: 96px; height: 96px; border-color: rgba(255, 255, 255, 0.85); }
@@ -316,6 +317,7 @@ body.lite .theatre-chat p { animation: none; }
 }
 
 .reactions { display: flex; justify-content: center; gap: 4px; }
+.reaction-group { display: contents; }
 .reactions button {
   width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 50%; background: var(--card);
   font-size: 1.15rem; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform 0.1s ease;
@@ -356,14 +358,25 @@ body.lite .theatre-chat p { animation: none; }
 body.theatre { overflow: hidden; background: #000; }
 body.theatre .stage { position: fixed; inset: 0; z-index: 10; aspect-ratio: auto; border-radius: 0; }
 /* In big-screen mode the reactions float on the right, clear of the video's own controls. */
-body.theatre .reactions {
-  position: absolute; z-index: 3; right: max(8px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
-  flex-direction: column; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, 0.35);
+/* In big-screen mode the reactions become two columns, one down each side. Between the
+   big-screen button and the controls; if a phone is short, a column scrolls. */
+body.theatre .reactions { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+body.theatre .reaction-group {
+  position: absolute; top: 50%; transform: translateY(-50%); max-height: calc(100% - 120px); overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 24px; background: rgba(0, 0, 0, 0.35); pointer-events: auto;
 }
-body.theatre .reactions button { width: 40px; height: 40px; border: 0; background: transparent; font-size: 1.3rem; }
+body.theatre .reaction-group::-webkit-scrollbar { display: none; }
+body.theatre .reaction-group.left { left: max(8px, env(safe-area-inset-left)); }
+body.theatre .reaction-group.right { right: max(8px, env(safe-area-inset-right)); }
+body.theatre .reactions button { flex: none; width: 38px; height: 38px; border: 0; background: transparent; font-size: 1.25rem; }
+/* Phones held sideways are short: smaller buttons so each whole column fits. */
+@media (max-height: 460px) {
+  body.theatre .reaction-group { gap: 0; padding: 2px; max-height: calc(100% - 104px); }
+  body.theatre .reactions button { width: 32px; height: 32px; font-size: 1.1rem; }
+}
 body.theatre .theatre-toggle { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); }
 body.theatre .theatre-chat {
-  position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 76px; display: grid; gap: 4px;
+  position: absolute; left: calc(max(8px, env(safe-area-inset-left)) + 56px); bottom: 76px; display: grid; gap: 4px;
   max-width: min(60%, 360px); pointer-events: none;
 }
 body.theatre .theatre-chat p { justify-self: start; padding: 4px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); font-size: 0.85rem; animation: fade 8s forwards; }

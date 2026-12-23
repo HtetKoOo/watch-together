@@ -58,7 +58,7 @@ test("socket messages are validated", () => {
   assert.equal(parseClientMessage('{"type":"control","action":"play","position":-1}'), null);
   assert.equal(parseClientMessage('{"type":"control","action":"explode","position":1}'), null);
   assert.equal(parseClientMessage('{"type":"react","emoji":"💩"}'), null);
-  for (const emoji of ["😘", "😍", "😡"]) assert.deepEqual(parseClientMessage(JSON.stringify({ type: "react", emoji })), { type: "react", emoji });
+  for (const emoji of ["😘", "😍", "😡", "🤗", "🔥", "🙈", "💔", "😴"]) assert.deepEqual(parseClientMessage(JSON.stringify({ type: "react", emoji })), { type: "react", emoji });
   assert.equal(parseClientMessage('{"type":"chat","text":"   "}'), null);
   assert.equal(parseClientMessage(JSON.stringify({ type: "chat", text: "x".repeat(501) })), null);
   assert.equal(parseClientMessage("not json"), null);
