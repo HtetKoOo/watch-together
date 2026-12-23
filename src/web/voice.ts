@@ -87,9 +87,21 @@ export class VoiceCall {
     this.active = true;
     this.muted = false;
     this.sendState();
-    this.meterTimer = window.setInterval(() => void this.measure(), 250);
+    this.startMeter();
     this.sync(this.members);
     this.options.onChange();
+  }
+
+  /** Lite mode checks who is talking half as often. */
+  private meterMs = 250;
+  setLite(lite: boolean) {
+    this.meterMs = lite ? 500 : 250;
+    if (this.active) this.startMeter();
+  }
+
+  private startMeter() {
+    window.clearInterval(this.meterTimer);
+    this.meterTimer = window.setInterval(() => void this.measure(), this.meterMs);
   }
 
   leave() {

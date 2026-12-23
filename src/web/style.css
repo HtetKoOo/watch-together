@@ -199,6 +199,26 @@ body.theatre .face.mine { width: 56px; height: 56px; }
 .stage.idle .speed-menu { display: none; }
 @media (max-width: 420px) { .ctl-speed { min-width: 40px; padding: 0 6px; } }
 
+/* Hold for 2× */
+.stage { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.boost-pill {
+  position: absolute; z-index: 3; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 14px;
+  border-radius: 999px; background: rgba(0, 0, 0, 0.6); color: #fff; font: 700 0.95rem var(--sans); letter-spacing: 0.02em;
+  pointer-events: none;
+}
+.stage.boosting .toast { display: none !important; }
+.lite-row { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: #e9cbd8; }
+.lite-row input { width: 18px; height: 18px; accent-color: #f2a9c4; }
+.lite-row b { color: #fff; }
+
+/* Lite mode: fewer things for a slower phone to draw */
+body.lite *, body.lite *::before, body.lite *::after { transition: none !important; box-shadow: none !important; }
+body.lite .floater { animation: none; bottom: 80px; }
+body.lite .floater small { display: none; }
+body.lite .sound-button { animation: none; }
+body.lite .controls { background: rgba(0, 0, 0, 0.55); }
+body.lite .theatre-chat p { animation: none; }
+
 .theatre-toggle { z-index: 3; }
 .screen-video { object-fit: contain; background: #000; }
 .screen-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #f6dbe6; font-family: var(--serif); font-size: 1.1rem; }

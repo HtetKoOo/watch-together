@@ -37,6 +37,12 @@ you can chat and send little reactions while you watch.
 - **Play again:** anyone can press ▶. Everyone gets a short 2-1, then it
   continues together.
 - **Jumping:** the time bar and the ±10 s buttons move everyone.
+- **Hold for 2×:** press and hold the movie (like TikTok) to watch at 2×,
+  for both of you, and let go to go back to the speed from before. A short
+  tap still shows the controls, and moving your finger cancels it.
+- **Lite mode:** fewer effects (no shadows, fades or floating animations)
+  and fewer background checks, for older phones. It turns on by itself on
+  phones with little memory or few cores. Switch it in the 🔊 panel.
 - **Speed:** the **1×** button sets the speed for both of you (0.75× to 2×).
   It has to be shared: two phones at different speeds would drift apart at
   once. The other person sees "Min set the speed to 1.5×".

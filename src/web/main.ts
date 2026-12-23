@@ -177,6 +177,11 @@ class WatchRoom {
   private readonly volumeButton = h("button", { class: "ctl", type: "button", "aria-label": "Movie and voice volume" }, "🔊");
   private readonly speedButton = h("button", { class: "ctl ctl-speed", type: "button", "aria-label": "Speed for both of you" }, "1×");
   private readonly speedMenu = h("div", { class: "speed-menu", hidden: true, role: "group", "aria-label": "Speed" });
+  /** Press and hold the movie for 2× (both of you), let go for the speed from before. */
+  private readonly boostPill = h("div", { class: "boost-pill", hidden: true, "aria-live": "polite" }, "2× ▶▶");
+  private boost: { previous: Speed } | null = null;
+  private hold: { x: number; y: number; timer: number } | null = null;
+  private lite = false;
   private readonly voiceBar = h("section", { class: "voicebar", "aria-live": "polite" });
   private readonly micToggle = h("button", { class: "mic-toggle", type: "button", hidden: true });
   private status: ConnectionStatus = "connecting";
@@ -359,6 +364,8 @@ class WatchRoom {
       this.scheduleIdle();
     };
     this.stage.addEventListener("pointerdown", wake);
+    this.setupHoldForSpeed();
+    this.applyLite();
     this.stage.addEventListener("pointermove", wake);
 
     // Any tap on the page counts as permission to play with sound (Safari, iPhone):
@@ -398,6 +405,7 @@ class WatchRoom {
       this.toast,
       this.mixerPanel,
       this.speedMenu,
+      this.boostPill,
       this.tapOverlay,
       this.soundButton,
       this.theatreChat,
@@ -511,7 +519,9 @@ class WatchRoom {
       const who = next.by ?? "Someone";
       if (newSource) this.showToast(next.mode === "youtube" ? `${who} picked a YouTube video` : `${who} picked “${next.title}”`);
       else if (next.playing && !previous.playing) this.showToast(`▶ ${who} pressed play`);
-      else if ((next.speed ?? 1) !== (previous.speed ?? 1)) this.showToast(`${who} set the speed to ${(next.speed ?? 1) === 1 ? "normal" : `${next.speed}×`}`);
+      else if ((next.speed ?? 1) !== (previous.speed ?? 1)) {
+        this.showToast(next.speed === 2 ? `⏩ ${who} is speeding up to 2×` : `${who} set the speed to ${(next.speed ?? 1) === 1 ? "normal" : `${next.speed}×`}`);
+      }
       else if (!next.playing && previous.playing) this.showToast(`⏸ ${who} paused at ${formatClock(next.position)}`);
       else if (Math.abs(next.position - expectedPosition(previous, this.connection.serverNow())) > 2) this.showToast(`⏩ ${who} jumped to ${formatClock(next.position)}`);
     }
@@ -897,6 +907,78 @@ class WatchRoom {
     ].join("\n");
   }
 
+  /**
+   * Press and hold the movie (like TikTok) to watch at 2×; let go to go back. It's the
+   * room's speed, so it is 2× for both of you while you hold. A short tap still just
+   * shows the controls, and moving your finger cancels it (so scrolling isn't caught).
+   */
+  private setupHoldForSpeed() {
+    const ignore = (target: EventTarget | null) =>
+      target instanceof Element && Boolean(target.closest("button, input, label, a, .controls, .mixer, .speed-menu, .fullscreen-tip, .tap-overlay"));
+    const cancel = () => {
+      if (this.hold) window.clearTimeout(this.hold.timer);
+      this.hold = null;
+    };
+    const release = () => {
+      cancel();
+      if (!this.boost) return;
+      const previous = this.boost.previous;
+      this.boost = null;
+      this.boostPill.hidden = true;
+      this.stage.classList.remove("boosting");
+      this.setSpeed(previous);
+    };
+    this.stage.addEventListener("pointerdown", (event) => {
+      if (ignore(event.target) || !this.player || !this.playback.playing || event.button > 0) return;
+      cancel();
+      this.hold = {
+        x: event.clientX,
+        y: event.clientY,
+        timer: window.setTimeout(() => {
+          this.hold = null;
+          const previous = this.playback.speed ?? 1;
+          if (!this.playback.playing || previous >= 2) return;
+          this.boost = { previous };
+          this.boostPill.hidden = false;
+          this.stage.classList.add("boosting", "idle");
+          navigator.vibrate?.(15);
+          this.setSpeed(2);
+        }, 450),
+      };
+    });
+    this.stage.addEventListener("pointermove", (event) => {
+      if (this.hold && Math.hypot(event.clientX - this.hold.x, event.clientY - this.hold.y) > 12) cancel();
+    });
+    for (const type of ["pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) this.stage.addEventListener(type, release);
+    window.addEventListener("blur", release);
+    // A long press must not open the phone's "save video / copy" menu.
+    this.stage.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+
+  /**
+   * Lite mode: no shadows, fades or floating animations, and fewer checks in the
+   * background. On by itself on phones with little memory or few cores; can be switched.
+   */
+  private applyLite() {
+    const saved = store.get("wt:lite");
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const weakPhone = (nav.deviceMemory !== undefined && nav.deviceMemory <= 3) || (navigator.hardwareConcurrency || 8) <= 4;
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.lite = saved === "on" ? true : saved === "off" ? false : weakPhone || reduceMotion;
+    document.body.classList.toggle("lite", this.lite);
+    this.voice.setLite(this.lite);
+  }
+
+  private liteToggle() {
+    const input = h("input", { type: "checkbox", "aria-label": "Lite mode" }) as HTMLInputElement;
+    input.checked = this.lite;
+    input.addEventListener("change", () => {
+      store.set("wt:lite", input.checked ? "on" : "off");
+      this.applyLite();
+    });
+    return h("label", { class: "lite-row" }, input, h("span", {}, h("b", {}, "⚡ Lite mode"), " · fewer effects, smoother on older phones"));
+  }
+
   /** Two sliders: the movie, and (when on a call) everyone's voices. */
   private renderMixer() {
     const slider = (kind: "movie" | "call", label: string) => {
@@ -915,6 +997,7 @@ class WatchRoom {
       slider("movie", "🎬 Movie"),
       this.voice.active ? slider("call", "🎙 Voices") : h("p", { class: "mixer-note" }, "Join voice to set the call volume too."),
       canSetElementVolume() ? null : h("p", { class: "mixer-note" }, "The phone's side buttons change both together. These set the balance."),
+      this.liteToggle(),
       h("button", { class: "link", type: "button", onclick: () => { this.mixerPanel.hidden = true; } }, "Done"),
     ));
   }
