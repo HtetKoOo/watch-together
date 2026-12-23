@@ -90,13 +90,12 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 
 .room {
   display: grid;
-  gap: 12px;
-  max-width: 900px;
-  margin: 0 auto;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
-.topbar { display: flex; align-items: center; gap: 10px; }
-.brand { font-family: var(--serif); font-weight: 700; color: var(--wine); text-decoration: none; margin-right: auto; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.brand { font-family: var(--serif); font-weight: 700; color: var(--wine); text-decoration: none; }
+.topbar .people { flex: 1 1 auto; }
 .status { font-size: 0.8rem; padding: 4px 10px; border-radius: 999px; background: var(--rose); color: var(--muted); white-space: nowrap; }
 .status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #d4a72c; vertical-align: 1px; }
 .status[data-state="live"]::before { background: #2e9e5b; }
@@ -108,9 +107,19 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 .chip.waiting { color: var(--muted); border-style: dashed; }
 .chip.speaking { border-color: #2e9e5b; box-shadow: 0 0 0 3px rgba(46, 158, 91, 0.25); }
 
-.voicebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
-.voicebar > p:first-child { flex: 1 1 200px; color: var(--muted); font-size: 0.92rem; }
-.voicebar .hint { flex-basis: 100%; padding: 8px 12px; border-radius: 12px; background: var(--rose); font-size: 0.88rem; }
+.voicebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.voicebar > p:first-child { flex: 1 1 120px; color: var(--muted); font-size: 0.85rem; }
+.voicebar .hint { flex-basis: 100%; padding: 6px 10px; border-radius: 10px; background: var(--rose); font-size: 0.8rem; }
+
+/* The row under the movie: everything small, so the movie gets the space */
+.dock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.dock .reactions { flex: none; }
+.dock .voicebar { flex: 1 1 440px; }
+.dock .readybar { flex: 1 1 240px; }
+.dock .voicebar .hint { font-size: 0.75rem; padding: 4px 8px; }
+.dock .button { min-height: 34px; padding: 4px 12px; font-size: 0.85rem; }
+.dock .readybar p { font-size: 0.85rem; flex: 1 1 140px; }
+.dock .the-end { font-size: 1.1rem !important; }
 .link { border: 0; padding: 0; background: none; color: var(--wine); font-weight: 700; text-decoration: underline; cursor: pointer; }
 .button:disabled { opacity: 0.55; cursor: default; }
 .mic-toggle.muted { background: #f6d6d6 !important; }
@@ -120,7 +129,10 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
   position: relative;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  border-radius: 18px;
+  max-height: 70dvh;
+  /* Phones: edge to edge */
+  margin: 0 calc(-1 * max(10px, env(safe-area-inset-left)));
+  border-radius: 0;
   background: var(--night);
   color: #fff;
 }
@@ -299,8 +311,8 @@ body.lite .theatre-chat p { animation: none; }
 
 .reactions { display: flex; justify-content: center; gap: 4px; }
 .reactions button {
-  width: 46px; height: 46px; border: 1px solid var(--line); border-radius: 50%; background: var(--card);
-  font-size: 1.4rem; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform 0.1s ease;
+  width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 50%; background: var(--card);
+  font-size: 1.15rem; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform 0.1s ease;
 }
 .reactions button:active { transform: scale(1.3); }
 .reactions .mic-toggle { border-color: #b9e0c8; }
@@ -323,7 +335,7 @@ body.lite .theatre-chat p { animation: none; }
 .file-button { position: relative; justify-self: start; overflow: hidden; }
 .file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
-.chat-list { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; overscroll-behavior: contain; }
+.chat-list { display: grid; align-content: start; gap: 8px; max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; overscroll-behavior: contain; }
 .chat-list li { display: grid; gap: 1px; justify-self: start; max-width: 85%; padding: 8px 12px; border-radius: 16px 16px 16px 4px; background: var(--rose); }
 .chat-list li.mine { justify-self: end; border-radius: 16px 16px 4px 16px; background: var(--wine); color: #fff; }
 .chat-list li.mine .who { color: #ffd9e6; }
@@ -351,11 +363,21 @@ body.theatre .theatre-chat {
 body.theatre .theatre-chat p { justify-self: start; padding: 4px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); font-size: 0.85rem; animation: fade 8s forwards; }
 @keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 
-@media (min-width: 760px) {
-  .room { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
-  .topbar, .people, .stage, .faces, .reactions, .voicebar, .warnings, .readybar, .source { grid-column: 1; }
-  .chat { grid-column: 2; grid-row: 2 / span 5; position: sticky; top: 12px; }
-  .chat-list { max-height: 60vh; }
+/* Computers and tablets: the movie as big as the window allows, chat down the right */
+@media (min-width: 900px) {
+  .room {
+    height: 100dvh;
+    overflow: hidden;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    /* topbar, movie, faces, the row under it, debug, notes, picker */
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto;
+    column-gap: 12px;
+  }
+  .room > * { grid-column: 1; }
+  .stage { grid-row: 2; aspect-ratio: auto; height: 100%; min-height: 220px; max-height: none; margin: 0; border-radius: 14px; }
+  .source { max-height: 40dvh; overflow-y: auto; }
+  .chat { grid-column: 2; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 14px; gap: 10px; }
+  .chat-list { flex: 1; max-height: none; min-height: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

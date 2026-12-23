@@ -183,6 +183,8 @@ class WatchRoom {
   private hold: { x: number; y: number; timer: number } | null = null;
   private lite = false;
   private readonly voiceBar = h("section", { class: "voicebar", "aria-live": "polite" });
+  /** One compact row under the movie: reactions, voice and the start/pause status. */
+  private readonly dock = h("div", { class: "dock" });
   private readonly micToggle = h("button", { class: "mic-toggle", type: "button", hidden: true });
   private status: ConnectionStatus = "connecting";
   private playback: Playback = emptyPlayback;
@@ -311,7 +313,10 @@ class WatchRoom {
       // The faces too: under the video normally (so they never cover the movie), over it
       // in big-screen mode.
       if (on) this.stage.append(this.faces, this.reactions);
-      else this.stage.after(this.faces, this.reactions);
+      else {
+        this.stage.after(this.faces);
+        this.dock.prepend(this.reactions);
+      }
     };
     const theatre = () => {
       const on = !document.body.classList.contains("theatre");
@@ -437,23 +442,22 @@ class WatchRoom {
           "header",
           { class: "topbar" },
           h("a", { class: "brand", href: "/" }, "Watch Together ♡"),
+          this.people,
           this.statusPill,
           this.isDuo
             ? h("span", { class: "private-pill" }, "Just us two ♡")
             : h("button", { class: "button light small", type: "button", onclick: invite }, "Invite"),
         ),
-        this.people,
         this.stage,
         this.faces,
-        this.reactions,
-        this.voiceBar,
+        this.dock,
         this.debugBox,
         this.warnings,
-        this.readyBar,
         this.sourcePanel,
         h("section", { class: "panel chat" }, h("h2", {}, "Chat"), this.chatList, chatForm),
       ),
     );
+    this.dock.append(this.reactions, this.voiceBar, this.readyBar);
   }
 
   // --------------------------------------------------------------- network
