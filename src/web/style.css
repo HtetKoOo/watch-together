@@ -213,8 +213,8 @@ body.theatre .face.mine { width: 56px; height: 56px; }
 
 /* Lite mode: fewer things for a slower phone to draw */
 body.lite *, body.lite *::before, body.lite *::after { transition: none !important; box-shadow: none !important; }
+/* Reactions still show (with who sent them), just without floating up. */
 body.lite .floater { animation: none; bottom: 80px; }
-body.lite .floater small { display: none; }
 body.lite .sound-button { animation: none; }
 body.lite .controls { background: rgba(0, 0, 0, 0.55); }
 body.lite .theatre-chat p { animation: none; }
