@@ -114,6 +114,12 @@ input:focus-visible, .button:focus-visible { outline: 3px solid #f2b8cc; outline
 /* The row under the movie: everything small, so the movie gets the space */
 .dock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .dock .reactions { flex: none; }
+/* Phones: one swipeable row of reactions instead of wrapping onto two lines */
+@media (max-width: 899px) {
+  .dock .reactions { flex: 1 1 100%; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .dock .reactions::-webkit-scrollbar { display: none; }
+  .dock .reactions button { flex: none; }
+}
 .dock .voicebar { flex: 1 1 440px; }
 .dock .readybar { flex: 1 1 240px; }
 .dock .voicebar .hint { font-size: 0.75rem; padding: 4px 8px; }

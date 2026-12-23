@@ -5,7 +5,8 @@
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 export type Speed = (typeof SPEEDS)[number];
 
-export const REACTIONS = ["❤️", "😂", "😱", "😭", "🥰", "🍿"] as const;
+// Love first, then how the movie feels. The room only accepts these.
+export const REACTIONS = ["❤️", "😘", "😍", "🥰", "😂", "😱", "😭", "😡", "🍿"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
 export const CHAT_MAX = 500;
