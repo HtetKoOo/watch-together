@@ -351,6 +351,14 @@ body.lite .theatre-chat p { animation: none; }
 .chat-list .who { font-size: 0.72rem; color: var(--muted); }
 .chat-list .text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-form { display: flex; gap: 8px; min-width: 0; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-head h2 { margin: 0; }
+.link-button { border: 0; background: none; padding: 4px 6px; color: var(--muted); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.chat-toggle { margin-left: auto; }
+@media (max-width: 899px) { .chat-toggle .long { display: none; } }
+.button.chat-toggle.has-new { background: var(--wine); color: #fff; border-color: var(--wine); }
+/* Chat closed: nothing of it shows, here or over the movie. The button only counts. */
+body.chat-closed .chat, body.chat-closed .theatre-chat { display: none !important; }
 .chat-form input { width: 0; }
 
 /* ---------------------------------------------------- big-screen mode */
@@ -392,6 +400,7 @@ body.theatre .theatre-chat p { justify-self: start; padding: 4px 10px; border-ra
     grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto;
     column-gap: 12px;
   }
+  body.chat-closed .room { grid-template-columns: minmax(0, 1fr); }
   .room > * { grid-column: 1; }
   .stage { grid-row: 2; aspect-ratio: auto; height: 100%; min-height: 220px; max-height: none; margin: 0; border-radius: 14px; }
   .source { max-height: 40dvh; overflow-y: auto; }

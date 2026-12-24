@@ -187,6 +187,11 @@ class WatchRoom {
   /** One compact row under the movie: reactions, voice and the start/pause status. */
   private readonly dock = h("div", { class: "dock" });
   private readonly micToggle = h("button", { class: "mic-toggle", type: "button", hidden: true });
+  // Chat can be closed so people nearby don't read it. Closed, no message text shows
+  // anywhere (not even over the movie), only a count of new ones. Kept per device.
+  private chatOpen = store.get("wt:chat") !== "closed";
+  private unread = 0;
+  private readonly chatToggle = h("button", { class: "button light small chat-toggle", type: "button", onclick: () => this.setChatOpen(!this.chatOpen) });
   private status: ConnectionStatus = "connecting";
   private playback: Playback = emptyPlayback;
   private members: Member[] = [];
@@ -450,6 +455,7 @@ class WatchRoom {
           this.isDuo
             ? h("span", { class: "private-pill" }, "Just us two ♡")
             : h("button", { class: "button light small", type: "button", onclick: invite }, "Invite"),
+          this.chatToggle,
         ),
         this.stage,
         this.faces,
@@ -457,9 +463,16 @@ class WatchRoom {
         this.debugBox,
         this.warnings,
         this.sourcePanel,
-        h("section", { class: "panel chat" }, h("h2", {}, "Chat"), this.chatList, chatForm),
+        h(
+          "section",
+          { class: "panel chat" },
+          h("div", { class: "chat-head" }, h("h2", {}, "Chat"), h("button", { class: "link-button", type: "button", onclick: () => this.setChatOpen(false) }, "Hide")),
+          this.chatList,
+          chatForm,
+        ),
       ),
     );
+    this.setChatOpen(this.chatOpen);
     this.dock.append(this.reactions, this.voiceBar, this.readyBar);
   }
 
@@ -496,7 +509,9 @@ class WatchRoom {
         return;
       case "chat":
         this.chat = [...this.chat, message.message].slice(-80);
+        if (!this.chatOpen && message.message.cid !== this.cid) this.unread += 1;
         this.renderChat();
+        this.renderChatToggle();
         break;
       case "react":
         this.float(message.emoji, message.cid === this.cid ? null : message.name);
@@ -1418,6 +1433,28 @@ class WatchRoom {
         ? h("button", { class: "button light small", type: "button", onclick: () => { this.picking = false; this.choosingNew = false; this.render(); } }, "Keep the current movie")
         : null,
     ));
+  }
+
+  private setChatOpen(open: boolean) {
+    this.chatOpen = open;
+    store.set("wt:chat", open ? "open" : "closed");
+    document.body.classList.toggle("chat-closed", !open);
+    if (open) this.unread = 0;
+    else if (this.chatInput === document.activeElement) this.chatInput.blur();
+    this.renderChatToggle();
+    if (open) this.chatList.scrollTop = this.chatList.scrollHeight;
+  }
+
+  private renderChatToggle() {
+    const count = this.unread > 9 ? "9+" : String(this.unread);
+    // On phones only the icon and the count show, so the top bar stays one line.
+    const long = (text: string) => h("span", { class: "long" }, text);
+    this.chatToggle.replaceChildren(
+      ...(this.chatOpen ? ["💬", long(" Hide chat")] : this.unread ? [`💬 ${count}`, long(" new")] : ["💬", long(" Chat")]),
+    );
+    this.chatToggle.setAttribute("aria-label", this.chatOpen ? "Hide chat" : this.unread ? `Show chat, ${count} new` : "Show chat");
+    this.chatToggle.classList.toggle("has-new", !this.chatOpen && this.unread > 0);
+    this.chatToggle.setAttribute("aria-pressed", String(this.chatOpen));
   }
 
   private renderChat() {
